@@ -1,3 +1,5 @@
+**Türkçe** | [English](AI_GUIDE.md)
+
 # Yapay zekâ için Pyh0n m1n1 rehberi
 
 Bu dosya, Pyh0n m1n1 dilini hiç görmemiş bir yapay zekâ modeline tanıtır. Dosyanın tamamını sohbete yapıştır ya da modele okut, sonra istediğin programı söyle. Rehber tek başına yeterlidir.

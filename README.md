@@ -1,3 +1,5 @@
+**Türkçe** | [English](README.en.md)
+
 # Pyh0n m1n1
 
 İkili sayılar ve `x` dizileriyle yazılan bir programlama dili. Derleyicisi, stüdyosu ve iki yönlü Python çeviricisi Türkçe Rust olan [TRust](https://github.com/terare42/TRust) ile yazıldı.
