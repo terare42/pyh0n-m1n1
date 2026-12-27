@@ -1,0 +1,470 @@
+//! Arayüzden gelen istekler. Her istek kendi iş parçacığında karşılanır; pencere donmaz.
+//! Gelen: `{"id":1,"komut":"py2pm1",...}`  Giden: `yanit(1, true, {...})` ya da `olay("cikti", {...})`.
+
+kullan sandık::pencere::{Olay, Uygulama};
+kullan sandık::sorun::Arıza;
+kullan sandık::{YIĞIN, c_uret, cozumle, harf_tablosu, insa, opkod, pm12py, py2pm1};
+kullan serde_json::{Value, json};
+kullan standart::gç::{Okunabilir, Yazılabilir};
+kullan standart::path::{Yol, YolTamponu};
+kullan standart::süreç::{Child, Komut, Stdio};
+kullan standart::eşzaman::atomic::{AtomikMantıksal, AtomicU64, Sıralama};
+kullan standart::eşzaman::kanal_modülü::{Receiver, Sender, SyncSender, kanal, sync_channel};
+kullan standart::eşzaman::{AtomikPaylaşımlı, Kilit, MutexGuard};
+kullan standart::zaman::Süre;
+kullan tao::event_loop::EventLoopProxy;
+kullan wry::raw_window_handle olarak rwh;
+
+/// Pencerede açılan en büyük dosya / çevrilen en büyük metin.
+sabit EN_ÇOK_METİN: dboy = 1 << 20;
+sabit PENCERESİZ: d32 = 0x0800_0000;
+
+tür Yanıt = Sonuç<Value, Value>;
+
+yapı Çalışan {
+    r#süreç: Child,
+    r#girdi: Seçenek<Sender<Vektör<d8>>>,
+    alındı: Sender<()>,
+}
+
+açık yapı Ortak {
+    uygulama: Uygulama,
+    ilk_dosya: Seçenek<YolTamponu>,
+    vekil: Kilit<EventLoopProxy<Olay>>,
+    pencere: tboy,
+    çalışan: Kilit<Seçenek<Çalışan>>,
+    /// Aynı anda tek program çalışır.
+    meşgul: AtomikMantıksal,
+    kapanıyor: AtomikMantıksal,
+    sayaç: AtomicU64,
+}
+
+işlev r#kilitle<T>(m: &Kilit<T>) -> MutexGuard<'_, T> {
+    m.kilitle().aç_yoksa_hesapla(|e| e.into_inner())
+}
+
+uygula Ortak {
+    açık işlev kur(
+        uygulama: Uygulama,
+        ilk_dosya: Seçenek<YolTamponu>,
+        vekil: EventLoopProxy<Olay>,
+        pencere: tboy,
+    ) -> Kendi {
+        Ortak {
+            uygulama,
+            ilk_dosya,
+            vekil: Kilit::yeni(vekil),
+            pencere,
+            çalışan: Kilit::yeni(Yok),
+            meşgul: AtomikMantıksal::yeni(yanlış),
+            kapanıyor: AtomikMantıksal::yeni(yanlış),
+            sayaç: AtomicU64::yeni(0),
+        }
+    }
+
+    işlev yolla(&kendi, olay: Olay) {
+        tanımla _ = r#kilitle(&kendi.vekil).send_event(olay);
+    }
+
+    işlev olay(&kendi, ad: &metin, veri: Value) {
+        kendi.yolla(Olay::Betik(biçimle!("olay({}, {veri})", json!(ad))));
+    }
+
+    /// İlk kapatma isteğinde doğru döner; arayüz yanıt vermezse ikincisinde yanlış.
+    açık işlev kapatma_soruldu(&kendi) -> mantıksal {
+        !kendi.kapanıyor.swap(doğru, Sıralama::SeqCst)
+    }
+
+    açık işlev durdur(&kendi) {
+        eğer tanımla Var(ç) = r#kilitle(&kendi.çalışan).as_mut() {
+            tanımla _ = ç.r#süreç.kill();
+        }
+    }
+}
+
+/// İletişim kutuları pencerenin önünde açılsın diye tutamacı taşır.
+yapı Sahip(tboy);
+
+uygula rwh::HasWindowHandle için Sahip {
+    işlev window_handle(&kendi) -> Sonuç<rwh::WindowHandle<'_>, rwh::HandleError> {
+        tanımla no = standart::num::NonZeroIsize::yeni(kendi.0).yoksa_hata(rwh::HandleError::Unavailable)?;
+        tanımla ham = rwh::RawWindowHandle::Win32(rwh::Win32WindowHandle::yeni(no));
+        // SAFETY: pencere, program kapanana kadar yaşar.
+        Tamam(güvensiz { rwh::WindowHandle::borrow_raw(ham) })
+    }
+}
+
+uygula rwh::HasDisplayHandle için Sahip {
+    işlev display_handle(&kendi) -> Sonuç<rwh::DisplayHandle<'_>, rwh::HandleError> {
+        Tamam(rwh::DisplayHandle::kayan_pencereler())
+    }
+}
+
+işlev pencere_seç(o: &Ortak, başlık: &metin) -> rfd::FileDialog {
+    rfd::FileDialog::yeni().set_parent(&Sahip(o.pencere)).set_title(başlık)
+}
+
+açık işlev karşıla(o: &AtomikPaylaşımlı<Ortak>, ileti: Metin) {
+    tanımla Tamam(istek) = serde_json::from_str::<Value>(&ileti) değilse { döndür };
+    tanımla komut = istek["komut"].metin_olarak().aç_yoksa_varsayılan().metne();
+    // Sırası önemli ve beklemeyen işler olay döngüsünde yapılır.
+    eşleştir komut.metin_olarak() {
+        "alindi" => {
+            eğer tanımla Var(ç) = r#kilitle(&o.çalışan).referans_olarak() {
+                tanımla _ = ç.alındı.gönder(());
+            }
+            döndür;
+        }
+        "girdi" => {
+            eğer tanımla Var(Çalışan { r#girdi: Var(g), .. }) = r#kilitle(&o.çalışan).referans_olarak() {
+                tanımla _ = g.gönder(yazı(&istek, "metin").bayt_olarak().to_vec());
+            }
+            döndür;
+        }
+        "girdi_sonu" => {
+            eğer tanımla Var(ç) = r#kilitle(&o.çalışan).as_mut() {
+                ç.r#girdi = Yok;
+            }
+            döndür;
+        }
+        "durdur" => döndür o.durdur(),
+        "kapatma_goruldu" => döndür o.kapanıyor.store(yanlış, Sıralama::SeqCst),
+        "kapat" => döndür o.yolla(Olay::Kapat),
+        _ => {}
+    }
+    tanımla o = o.çoğalt();
+    tanımla iş = taşı || {
+        tanımla sonuç = standart::çök::catch_unwind(standart::çök::AssertUnwindSafe(|| işle(&o, &komut, &istek)))
+            .aç_yoksa_hesapla(|_| Hata(ileti_hatası("beklenmeyen iç hata")));
+        tanımla (tamam, veri) = eşleştir sonuç {
+            Tamam(v) => (doğru, v),
+            Hata(v) => (yanlış, v),
+        };
+        o.yolla(Olay::Betik(biçimle!("yanit({}, {tamam}, {veri})", istek["id"].as_u64().aç_yoksa(0))));
+    };
+    tanımla _ = standart::iş_parçacığı::Builder::yeni().stack_size(YIĞIN).başlat(iş);
+}
+
+açık işlev bırakıldı(o: &AtomikPaylaşımlı<Ortak>, yollar: Vektör<YolTamponu>) {
+    tanımla o = o.çoğalt();
+    standart::iş_parçacığı::başlat(taşı || {
+        her yol içinde yollar {
+            eğer yol.klasör_mü() {
+                o.olay("klasor", json!({ "yol": yol.kayıplı_metne() }));
+                devam;
+            }
+            eşleştir dosya_oku(&yol) {
+                Tamam(d) => o.olay("dosya", d),
+                Hata(e) => o.olay("hata", e),
+            }
+        }
+    });
+}
+
+işlev yazı<'a>(istek: &'a Value, alan: &metin) -> &'a metin {
+    istek[alan].metin_olarak().aç_yoksa_varsayılan()
+}
+
+işlev ileti_hatası(ileti: uygula HedefeDönüşür<Metin>) -> Value {
+    json!({ "satir": 0, "sutun": 0, "ileti": ileti.içine() })
+}
+
+işlev arıza_hatası(a: Arıza) -> Value {
+    json!({ "satir": a.satır, "sutun": a.sütun, "ileti": a.ileti })
+}
+
+işlev işle(o: &AtomikPaylaşımlı<Ortak>, komut: &metin, istek: &Value) -> Yanıt {
+    tanımla r#metin = yazı(istek, "metin");
+    eğer r#metin.uzunluk() > EN_ÇOK_METİN && !komut.içerir("kaydet") {
+        döndür Hata(ileti_hatası("Metin 1 MB'tan büyük. Bu boyutta pm1 komut satırını kullan."));
+    }
+    eşleştir komut {
+        "basla" => Tamam(başlangıç(o)),
+        "py2pm1" => {
+            tanımla (p01, uyarılar) = pythondan(r#metin)?;
+            Tamam(json!({ "metin": p01, "uyarilar": uyarılar }))
+        }
+        "pm12py" => {
+            tanımla program = cozumle::çözümle(r#metin).hatayı_eşle(arıza_hatası)?;
+            // Program geçerli ama Python karşılığı yok: arayüz bunu hata değil uyarı sayar.
+            tanımla py = pm12py::çevir(&program).hatayı_eşle(|a| {
+                tanımla değişken hata = arıza_hatası(a);
+                hata["yalniz_ceviri"] = json!(doğru);
+                hata
+            })?;
+            Tamam(json!({ "metin": py, "uyarilar": program.uyarılar }))
+        }
+        "ac" => {
+            tanımla seçilen = pencere_seç(o, "Dosya aç")
+                .add_filter("Pyh0n m1n1 ve Python", &["p01", "py"])
+                .add_filter("Bütün dosyalar", &["*"])
+                .pick_files()
+                .aç_yoksa_varsayılan();
+            tanımla dosyalar: Sonuç<Vektör<Value>, Value> = seçilen.yinele().eşle(|y| dosya_oku(y)).biriktir();
+            Tamam(json!(dosyalar?))
+        }
+        "oku" => dosya_oku(Yol::yeni(yazı(istek, "yol"))),
+        "kaydet" => {
+            tanımla yol = Yol::yeni(yazı(istek, "yol"));
+            dosya_yaz(yol, r#metin)
+        }
+        "farkli_kaydet" => {
+            tanımla r#uzantı = yazı(istek, "uzanti");
+            tanımla ad = eğer r#uzantı == "py" { "Python" } değilse { "Pyh0n m1n1" };
+            tanımla değişken kutu = pencere_seç(o, "Farklı kaydet").add_filter(ad, &[r#uzantı]).set_file_name(yazı(istek, "ad"));
+            eğer tanımla Var(klasör) = Yol::yeni(yazı(istek, "yol")).parent().süz(|k| k.klasör_mü()) {
+                kutu = kutu.set_directory(klasör);
+            }
+            eşleştir kutu.save_file() {
+                Var(yol) => dosya_yaz(&yol, r#metin),
+                Yok => Tamam(Value::Null),
+            }
+        }
+        "klasor_sec" => Tamam(pencere_seç(o, "Klasör aç").pick_folder().map_or(Value::Null, |k| json!(k.kayıplı_metne()))),
+        "listele" => klasörü_listele(Yol::yeni(yazı(istek, "yol"))),
+        "calistir" => çalıştır(o, r#metin, yazı(istek, "ad"), yazı(istek, "dil")),
+        "derle" => derle(o, istek, r#metin),
+        _ => Hata(ileti_hatası(biçimle!("bilinmeyen istek: {komut}"))),
+    }
+}
+
+işlev başlangıç(o: &Ortak) -> Value {
+    tanımla örnekler = [
+        ("merhaba.p01", metin_dahil_et!("../ornekler/merhaba.p01")),
+        ("selam.p01", metin_dahil_et!("../ornekler/selam.p01")),
+        ("fizzbuzz.p01", metin_dahil_et!("../ornekler/fizzbuzz.p01")),
+        ("faktoriyel.p01", metin_dahil_et!("../ornekler/faktoriyel.p01")),
+        ("tekrar.p01", metin_dahil_et!("../ornekler/tekrar.p01")),
+        ("asal.py", metin_dahil_et!("../ornekler/asal.py")),
+    ];
+    tanımla komutlar: Vektör<Value> = opkod::TABLO
+        .yinele()
+        .eşle(|t| json!({ "adet": t.adet, "ad": t.ad, "en_az": t.en_az, "en_cok": t.en_çok.en_küçük(99) }))
+        .biriktir();
+    tanımla harfler: Vektör<Metin> = (0..=255).eşle(|b| harf_tablosu::çöz(b).metne()).biriktir();
+    tanımla dosya = o.ilk_dosya.referans_olarak().eşle(|y| dosya_oku(&standart::path::absolute(y).aç_yoksa(y.çoğalt())));
+    json!({
+        "surum": ortam!("CARGO_PKG_VERSION"),
+        "studyo": o.uygulama == Uygulama::Stüdyo,
+        "komutlar": komutlar,
+        "harfler": harfler,
+        "ornekler": örnekler.eşle(|(ad, r#metin)| json!({ "ad": ad, "metin": r#metin })),
+        "dosya": dosya.referans_olarak().sonra(|d| d.referans_olarak().ok()),
+        "dosya_hatasi": dosya.referans_olarak().sonra(|d| d.referans_olarak().err()),
+    })
+}
+
+işlev pythondan(r#metin: &metin) -> Sonuç<(Metin, Vektör<Metin>), Value> {
+    tanımla (p01, uyarılar) = py2pm1::çevir(r#metin).hatayı_eşle(arıza_hatası)?;
+    cozumle::çözümle(&p01)
+        .hatayı_eşle(|e| ileti_hatası(biçimle!("üretilen program geçersiz: {}", e.göster("çıktı"))))?;
+    Tamam((p01, uyarılar))
+}
+
+işlev dosya_oku(yol: &Yol) -> Yanıt {
+    tanımla ad = yol.dosya_adı().aç_yoksa_varsayılan().kayıplı_metne().into_owned();
+    tanımla sorun = |neden: Metin| ileti_hatası(biçimle!("{ad} açılamadı: {neden}"));
+    tanımla boy = standart::dosya_sistemi::metadata(yol).hatayı_eşle(|e| sorun(e.metne()))?.uzunluk();
+    eğer boy > EN_ÇOK_METİN olarak d64 {
+        döndür Hata(sorun("dosya 1 MB'tan büyük".içine()));
+    }
+    tanımla r#baytlar = standart::dosya_sistemi::read(yol).hatayı_eşle(|e| sorun(e.metne()))?;
+    tanımla r#metin = Metin::from_utf8(r#baytlar).hatayı_eşle(|_| sorun("UTF-8 metin dosyası değil".içine()))?;
+    Tamam(json!({ "yol": yol.kayıplı_metne(), "ad": ad, "metin": r#metin }))
+}
+
+işlev dosya_yaz(yol: &Yol, r#metin: &metin) -> Yanıt {
+    standart::dosya_sistemi::akışa_yaz(yol, r#metin).hatayı_eşle(|e| ileti_hatası(biçimle!("{} yazılamadı: {e}", yol.display())))?;
+    tanımla ad = yol.dosya_adı().aç_yoksa_varsayılan().kayıplı_metne();
+    Tamam(json!({ "yol": yol.kayıplı_metne(), "ad": ad }))
+}
+
+işlev klasörü_listele(yol: &Yol) -> Yanıt {
+    tanımla okunan = standart::dosya_sistemi::klasör_oku(yol)
+        .hatayı_eşle(|e| ileti_hatası(biçimle!("{} okunamadı: {e}", yol.display())))?;
+    tanımla değişken öğeler: Vektör<(mantıksal, Metin, Metin)> = Vektör::yeni();
+    her öğe içinde okunan.düzleştir() {
+        tanımla ad = öğe.dosya_adı().kayıplı_metne().into_owned();
+        tanımla r#klasör_mü = öğe.path().klasör_mü();
+        tanımla uygun = Yol::yeni(&ad).uzantı().is_some_and(|u| u == "p01" || u == "py");
+        eğer !ad.ile_başlar('.') && ad != "__pycache__" && (r#klasör_mü || uygun) {
+            öğeler.ekle((!r#klasör_mü, ad, öğe.path().kayıplı_metne().into_owned()));
+        }
+    }
+    öğeler.anahtara_göre_sırala(|(dosya, ad, _)| (*dosya, ad.küçük_harfe()));
+    tanımla kesildi = öğeler.uzunluk() > 500;
+    öğeler.kısalt(500);
+    tanımla liste: Vektör<Value> =
+        öğeler.yinele().eşle(|(d, ad, yol)| json!({ "klasor": !d, "ad": ad, "yol": yol })).biriktir();
+    Tamam(json!({ "ogeler": liste, "kesildi": kesildi }))
+}
+
+/// Programı `.p01` olarak hazırlar; Python ise önce çevrilir.
+işlev p01_olarak(r#metin: &metin, dil: &metin) -> Sonuç<Metin, Value> {
+    eğer dil == "py" {
+        döndür Tamam(pythondan(r#metin)?.0);
+    }
+    cozumle::çözümle(r#metin).hatayı_eşle(arıza_hatası)?;
+    Tamam(r#metin.metne())
+}
+
+/// Dosya adında sorun çıkaracak karakterleri ayıklar; yalnız geçici dosyada kullanılır.
+işlev temiz_gövde(ad: &metin) -> Metin {
+    tanımla gövde = Yol::yeni(ad).file_stem().aç_yoksa_varsayılan().kayıplı_metne();
+    tanımla temiz: Metin = gövde.karakterler().süz(|k| k.harf_rakam_mı() || "-_ ".içerir(*k)).al_ilk(60).biriktir();
+    eğer temiz.kırp().boş_mu() { "program".içine() } değilse { temiz.kırp().içine() }
+}
+
+işlev çalıştır(o: &AtomikPaylaşımlı<Ortak>, r#metin: &metin, ad: &metin, dil: &metin) -> Yanıt {
+    tanımla p01 = p01_olarak(r#metin, dil)?;
+    eğer o.meşgul.swap(doğru, Sıralama::SeqCst) {
+        döndür Hata(ileti_hatası("Bir program zaten çalışıyor."));
+    }
+    tanımla sonuç = r#başlat(o, &p01, ad);
+    eğer sonuç.hata_mı() {
+        o.meşgul.store(yanlış, Sıralama::SeqCst);
+    }
+    sonuç
+}
+
+işlev r#başlat(o: &AtomikPaylaşımlı<Ortak>, p01: &metin, ad: &metin) -> Yanıt {
+    kullan standart::os::kayan_pencereler::süreç::CommandExt;
+    tanımla sorun = |e: standart::gç::HataÖzelliği| ileti_hatası(biçimle!("program başlatılamadı: {e}"));
+    tanımla sıra = o.sayaç.fetch_add(1, Sıralama::Relaxed);
+    tanımla klasör = standart::ortam::temp_dir().birleştir(biçimle!("pm1-calisma-{}-{sıra}", standart::süreç::id()));
+    standart::dosya_sistemi::klasörleri_oluştur(&klasör).hatayı_eşle(sorun)?;
+    tanımla dosya = biçimle!("{}.p01", temiz_gövde(ad));
+    tanımla başlatılan = standart::dosya_sistemi::akışa_yaz(klasör.birleştir(&dosya), p01).sonra(|()| standart::ortam::current_exe()).sonra(|p| {
+        Komut::yeni(p)
+            .argümanlar(["run", &dosya])
+            .current_dir(&klasör)
+            .ortam("PM1_CANLI", "1")
+            .standart_giriş(Stdio::piped())
+            .standart_çıkış(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(PENCERESİZ)
+            .başlat()
+    });
+    tanımla değişken r#süreç = eşleştir başlatılan {
+        Tamam(s) => s,
+        Hata(e) => {
+            tanımla _ = standart::dosya_sistemi::klasörü_tümden_sil(&klasör);
+            döndür Hata(sorun(e));
+        }
+    };
+    tanımla (r#girdi, girdi_ucu) = kanal::<Vektör<d8>>();
+    tanımla (alındı, alındı_ucu) = kanal();
+    tanımla (parça, parça_ucu) = sync_channel(8);
+    eğer tanımla Var(değişken boru) = r#süreç.standart_giriş.al_ilk() {
+        standart::iş_parçacığı::başlat(taşı || {
+            her satır içinde girdi_ucu {
+                eğer boru.tümünü_yaz(&satır).sonra(|()| boru.boşalt()).hata_mı() {
+                    kır;
+                }
+            }
+        });
+    }
+    eğer tanımla Var(boru) = r#süreç.standart_çıkış.al_ilk() {
+        akıt(boru, yanlış, parça.çoğalt());
+    }
+    eğer tanımla Var(boru) = r#süreç.stderr.al_ilk() {
+        akıt(boru, doğru, parça);
+    }
+    *r#kilitle(&o.çalışan) = Var(Çalışan { r#süreç, r#girdi: Var(r#girdi), alındı });
+    tanımla o = o.çoğalt();
+    standart::iş_parçacığı::başlat(taşı || {
+        çıktıyı_taşı(&o, &parça_ucu, &alındı_ucu);
+        // Borular kapandı: süreç bitti ya da bitmek üzere.
+        tanımla çalışan = r#kilitle(&o.çalışan).al_ilk();
+        tanımla kod = çalışan.sonra(|değişken ç| ç.r#süreç.wait().ok()).sonra(|d| d.code());
+        tanımla _ = standart::dosya_sistemi::klasörü_tümden_sil(&klasör);
+        o.meşgul.store(yanlış, Sıralama::SeqCst);
+        o.olay("bitti", json!({ "kod": kod }));
+    });
+    Tamam(Value::Null)
+}
+
+işlev akıt(değişken boru: uygula Okunabilir + Gönderilebilir + 'durağan, r#hata_mı: mantıksal, uç: SyncSender<(mantıksal, Vektör<d8>)>) {
+    standart::iş_parçacığı::başlat(taşı || {
+        tanımla değişken tampon = vektör![0d8; 32 * 1024];
+        sürece tanımla Tamam(n @ 1..) = boru.read(&değişken tampon) {
+            eğer uç.gönder((r#hata_mı, tampon[..n].to_vec())).hata_mı() {
+                kır;
+            }
+        }
+    });
+}
+
+/// Çıktıyı toplu yollar ve arayüzün işlemesini bekler; sonsuz yazan program pencereyi boğmaz.
+işlev çıktıyı_taşı(o: &Ortak, r#parçalar: &Receiver<(mantıksal, Vektör<d8>)>, alındı: &Receiver<()>) {
+    tanımla değişken kalan: [Vektör<d8>; 2] = [Vektör::yeni(), Vektör::yeni()];
+    tanımla değişken bitti = yanlış;
+    sürece !bitti {
+        tanımla Tamam((r#tür, r#ilk)) = r#parçalar.teslim_al() değilse { kır };
+        kalan[r#tür olarak dboy].genişlet(r#ilk);
+        standart::iş_parçacığı::uyu(Süre::milisaniyeden(20));
+        sürece kalan[0].uzunluk() + kalan[1].uzunluk() < 128 * 1024 {
+            eşleştir r#parçalar.try_recv() {
+                Tamam((r#tür, veri)) => kalan[r#tür olarak dboy].genişlet(veri),
+                Hata(standart::eşzaman::kanal_modülü::TryRecvError::Empty) => kır,
+                Hata(_) => {
+                    bitti = doğru;
+                    kır;
+                }
+            }
+        }
+        her (r#tür, tampon) içinde kalan.değişken_yinele().numarala() {
+            tanımla r#metin = utf8_al(tampon);
+            eğer r#metin.boş_mu() {
+                devam;
+            }
+            o.olay("cikti", json!({ "hata": r#tür == 1, "metin": r#metin }));
+            tanımla _ = alındı.recv_timeout(Süre::saniyeden(5));
+        }
+    }
+}
+
+/// Tamamlanmış karakterleri alır; yarım kalan UTF-8 dizisini sonraki parçaya bırakır.
+işlev utf8_al(tampon: &değişken Vektör<d8>) -> Metin {
+    tanımla sınır = eşleştir standart::metin::from_utf8(tampon) {
+        Tamam(_) => tampon.uzunluk(),
+        Hata(e) eğer e.error_len().yok_mu() => e.valid_up_to(),
+        Hata(_) => tampon.uzunluk(),
+    };
+    tanımla alınan: Vektör<d8> = tampon.boşaltarak_al(..sınır).biriktir();
+    Metin::from_utf8_lossy(&alınan).into_owned()
+}
+
+işlev derle(o: &Ortak, istek: &Value, r#metin: &metin) -> Yanıt {
+    tanımla p01 = p01_olarak(r#metin, yazı(istek, "dil"))?;
+    tanımla program = cozumle::çözümle(&p01).hatayı_eşle(arıza_hatası)?;
+    tanımla öneri = biçimle!("{}.exe", temiz_gövde(yazı(istek, "ad")));
+    tanımla değişken kutu = pencere_seç(o, "EXE olarak derle").add_filter("Windows programı", &["exe"]).set_file_name(öneri);
+    eğer tanımla Var(klasör) = Yol::yeni(yazı(istek, "yol")).parent().süz(|k| k.klasör_mü()) {
+        kutu = kutu.set_directory(klasör);
+    }
+    tanımla Var(hedef) = kutu.save_file() değilse { döndür Tamam(Value::Null) };
+    o.olay("derleniyor", json!({ "yol": hedef.kayıplı_metne() }));
+    tanımla derleyici = insa::derle(&c_uret::üret(&program), &hedef).hatayı_eşle(ileti_hatası)?;
+    Tamam(json!({ "yol": hedef.kayıplı_metne(), "derleyici": derleyici }))
+}
+
+#[yapılandırma(sına)]
+modül sınamalar {
+    kullan üst::*;
+
+    #[sına]
+    işlev yarım_karakter_bekletilir() {
+        tanımla değişken tampon = "aş".bayt_olarak()[..2].to_vec();
+        eşit_doğrula!(utf8_al(&değişken tampon), "a");
+        tampon.ekle("ş".bayt_olarak()[1]);
+        eşit_doğrula!(utf8_al(&değişken tampon), "ş");
+        doğrula!(tampon.boş_mu());
+    }
+
+    #[sına]
+    işlev geçici_ad_yolu_aşamaz() {
+        eşit_doğrula!(temiz_gövde("..\\..\\kötü:ad.p01"), "kötüad");
+        eşit_doğrula!(temiz_gövde("..."), "program");
+    }
+}

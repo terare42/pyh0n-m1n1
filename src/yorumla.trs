@@ -1,0 +1,184 @@
+//! `run`: programı derlemeden, ağaç üzerinde yürüterek çalıştırır.
+
+kullan sandık::sorun::Arıza;
+kullan sandık::deger::{kendi, Değer};
+kullan sandık::harf_tablosu;
+kullan sandık::program::*;
+kullan standart::gç::{BufRead, Yazılabilir};
+
+/// `calisma_zamani.c` içindeki EN_COK_CAGRI ile aynı olmalı.
+açık sabit EN_ÇOK_ÇAĞRI: dboy = 5000;
+
+sayım Akış {
+    Sürüyor,
+    Döndü,
+}
+
+yapı Yorumlayıcı<'a, G, Ç> {
+    program: &'a Program,
+    gelen_veri: G,
+    çıktı: Ç,
+    slotlar: Vektör<Seçenek<Değer>>,
+    /// Slot sırası -> işlev gövdesi
+    işlevler: Vektör<Seçenek<&'a [Deyim]>>,
+    derinlik: dboy,
+}
+
+açık işlev çalıştır(program: &Program, gelen_veri: uygula BufRead, çıktı: uygula Yazılabilir) -> Sonuç<(), Arıza> {
+    tanımla değişken slotlar = vektör![Yok; program.slotlar.uzunluk()];
+    her (slot, bayt_dizisi) içinde &program.veri {
+        slotlar[*slot] = Var(Değer::yazıdan(bayt_dizisi.çoğalt()));
+    }
+    tanımla değişken işlevler = vektör![Yok; program.slotlar.uzunluk()];
+    her f içinde &program.işlevler {
+        işlevler[f.slot] = Var(f.gövde.as_slice());
+    }
+    tanımla değişken y = Yorumlayıcı { program, gelen_veri, çıktı, slotlar, işlevler, derinlik: 0 };
+    tanımla sonuç = y.gövde(&program.gövde);
+    tanımla boşaltma = y.çıktı.boşalt().hatayı_eşle(yazma_arızası);
+    sonuç?;
+    boşaltma
+}
+
+işlev yazma_arızası(e: standart::gç::HataÖzelliği) -> Arıza {
+    Arıza::genel(biçimle!("çıktı yazılamadı: {e}"))
+}
+
+uygula<G: BufRead, Ç: Yazılabilir> Yorumlayıcı<'_, G, Ç> {
+    işlev gövde(&değişken kendi, deyimler: &[Deyim]) -> Sonuç<Akış, Arıza> {
+        her d içinde deyimler {
+            tanımla akış = kendi.deyim(&d.eylem).hatayı_eşle(|a| eşleştir a.satır {
+                0 => Arıza { satır: d.satır, ..a },
+                _ => a,
+            })?;
+            eğer tanımla Akış::Döndü = akış {
+                döndür Tamam(Akış::Döndü);
+            }
+        }
+        Tamam(Akış::Sürüyor)
+    }
+
+    işlev deyim(&değişken kendi, eylem: &Eylem) -> Sonuç<Akış, Arıza> {
+        eşleştir eylem {
+            Eylem::Yazdır(a) => {
+                tanımla d = kendi.değer(a)?;
+                kendi.dök(&d, "\n")?;
+            }
+            Eylem::Oku(h) => {
+                tanımla d = kendi.satır_getir()?;
+                kendi.ata(*h, d)?;
+            }
+            Eylem::Tekli(cins, h, a) => {
+                tanımla a = kendi.değer(a)?;
+                tanımla d = eşleştir cins {
+                    TekliTür::Aktar => Tamam(a),
+                    TekliTür::Boy => deger::boy(&a),
+                    TekliTür::Tamsayı => deger::tamsayı(&a),
+                };
+                kendi.ata(*h, d.hatayı_eşle(Arıza::genel)?)?;
+            }
+            Eylem::İkili(cins, h, a, b) => {
+                tanımla (a, b) = (kendi.değer(a)?, kendi.değer(b)?);
+                tanımla işlem = eşleştir cins {
+                    İkiliTür::Artı => deger::artı,
+                    İkiliTür::Eksi => deger::eksi,
+                    İkiliTür::Çarpı => deger::çarpı,
+                    İkiliTür::Bölü => deger::bölü,
+                    İkiliTür::Kalan => deger::kalan,
+                    İkiliTür::TamBölü => deger::tam_bölü,
+                    İkiliTür::Eş => deger::eş,
+                    İkiliTür::Küçük => deger::küçük,
+                    İkiliTür::Büyük => deger::büyük,
+                    İkiliTür::Yapıştır => deger::yapıştır,
+                };
+                kendi.ata(*h, işlem(&a, &b).hatayı_eşle(Arıza::genel)?)?;
+            }
+            Eylem::Eğer(k, doğruysa, yanlışsa) => {
+                tanımla kol = eğer kendi.değer(k)?.doğru_mu() { doğruysa } değilse { yanlışsa };
+                döndür kendi.gövde(kol);
+            }
+            Eylem::Sürece(k, gövde) => {
+                sürece kendi.değer(k)?.doğru_mu() {
+                    eğer tanımla Akış::Döndü = kendi.gövde(gövde)? {
+                        döndür Tamam(Akış::Döndü);
+                    }
+                }
+            }
+            Eylem::Çağır(slot) => {
+                tanımla gövde = kendi.işlevler[*slot].aç_mesajla("çözümleyici tanımsız çağrıyı eler");
+                eğer kendi.derinlik >= EN_ÇOK_ÇAĞRI {
+                    döndür Hata(Arıza::genel(biçimle!("çok derin çağrı (en çok {EN_ÇOK_ÇAĞRI})")));
+                }
+                kendi.derinlik += 1;
+                kendi.gövde(gövde)?;
+                kendi.derinlik -= 1;
+            }
+            Eylem::Döndür(slot, a) => {
+                eğer tanımla Var(a) = a {
+                    tanımla d = kendi.değer(a)?;
+                    kendi.slotlar[*slot] = Var(d);
+                }
+                döndür Tamam(Akış::Döndü);
+            }
+            Eylem::Tekrar(adet, gövde) => {
+                eğer !gövde.boş_mu() {
+                    her _ içinde 0..*adet {
+                        kendi.gövde(gövde)?;
+                    }
+                }
+            }
+        }
+        Tamam(Akış::Sürüyor)
+    }
+
+    işlev değer(&değişken kendi, i: &İşlenen) -> Sonuç<Değer, Arıza> {
+        Tamam(eşleştir i {
+            İşlenen::Stdin => kendi.satır_getir()?,
+            İşlenen::Tam(n) => Değer::Tam(*n),
+            İşlenen::Ondalık(n) => Değer::Ondalık(*n),
+            İşlenen::Yazı(y) => Değer::yazıdan(y.çoğalt()),
+            İşlenen::Slot(s) => kendi.slotlar[*s].çoğalt().ok_or_else(|| {
+                Arıza::genel(biçimle!("satır {} henüz tanımlanmadı", kendi.program.slotlar[*s]))
+            })?,
+        })
+    }
+
+    işlev ata(&değişken kendi, h: Hedef, d: Değer) -> Sonuç<(), Arıza> {
+        eşleştir h {
+            Hedef::Stdout => kendi.dök(&d, ""),
+            Hedef::Slot(s) => {
+                kendi.slotlar[s] = Var(d);
+                Tamam(())
+            }
+        }
+    }
+
+    işlev dök(&değişken kendi, d: &Değer, bitim: &metin) -> Sonuç<(), Arıza> {
+        tanımla yazı_içi = harf_tablosu::metne_çöz(&d.baytları()) + bitim;
+        kendi.çıktı.tümünü_yaz(yazı_içi.bayt_olarak()).hatayı_eşle(yazma_arızası)
+    }
+
+    işlev satır_getir(&değişken kendi) -> Sonuç<Değer, Arıza> {
+        kendi.çıktı.boşalt().hatayı_eşle(yazma_arızası)?;
+        tanımla değişken ham = Vektör::yeni();
+        kendi.gelen_veri
+            .read_until(b'\n', &değişken ham)
+            .hatayı_eşle(|e| Arıza::genel(biçimle!("girdi okunamadı: {e}")))?;
+        eğer ham.boş_mu() {
+            döndür Hata(Arıza::genel("girdi bitti"));
+        }
+        eğer ham.son() == Var(&b'\n') {
+            ham.çıkar();
+            eğer ham.son() == Var(&b'\r') {
+                ham.çıkar();
+            }
+        }
+        // UTF-8 değilse girdi zaten ISO-8859-9 sayılır.
+        eşleştir standart::metin::from_utf8(&ham) {
+            Tamam(yazı_içi) => harf_tablosu::metni_kodla(yazı_içi)
+                .eşle(Değer::yazıdan)
+                .hatayı_eşle(|k| Arıza::genel(biçimle!("girdideki `{k}` ISO-8859-9 tablosunda yok"))),
+            Hata(_) => Tamam(Değer::yazıdan(ham)),
+        }
+    }
+}

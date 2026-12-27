@@ -1,0 +1,19 @@
+//! Python ile Pyh0n m1n1 arasında iki yönlü çeviri yapan pencereli program.
+#![cfg_attr(kayan_pencereler, windows_subsystem = "windows")]
+
+kullan standart::süreç::ÇıkışKodu;
+
+#[yapılandırma(kayan_pencereler)]
+işlev ana() -> ÇıkışKodu {
+    tanımla dosya = standart::ortam::args_os().nth(1).eşle(HedefeDönüşür::içine);
+    eşleştir pm1::pencere::r#aç(pm1::pencere::Uygulama::Çevirici, dosya) {
+        Tamam(()) => ÇıkışKodu::SUCCESS,
+        Hata(_) => ÇıkışKodu::FAILURE,
+    }
+}
+
+#[yapılandırma(not(kayan_pencereler))]
+işlev ana() -> ÇıkışKodu {
+    hata_yazdır!("hata: pencereli çevirici yalnız Windows'ta çalışır; `pm1 py2pm1` ve `pm1 pm12py` kullan");
+    ÇıkışKodu::FAILURE
+}

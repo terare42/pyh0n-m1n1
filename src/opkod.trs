@@ -1,0 +1,94 @@
+//! Opcode tablosunun TEK yeri. Yeni komut eklemek için: `Komut` sayımına bir ad,
+//! `TABLO`ya bir satır ekle; derleyici eksik kalan `match` kollarını gösterir.
+
+#[türet(HataAyıklama, Çoğaltılabilir, Kopya, KısmiEşit, Eşit)]
+açık sayım Opkod {
+    Print,
+    Input,
+    Set,
+    Load,
+    Toplanabilir,
+    Çıkarılabilir,
+    Çarpılabilir,
+    Div,
+    Mod,
+    Eşit,
+    Lt,
+    Gt,
+    If,
+    Else,
+    While,
+    End,
+    Func,
+    Call,
+    Return,
+    Cat,
+    Len,
+    Nop,
+    Int,
+    IDiv,
+}
+
+#[türet(HataAyıklama, KısmiEşit)]
+açık yapı Tanım {
+    açık kod: Opkod,
+    /// Ardışık `x` sayısı.
+    açık adet: dboy,
+    açık ad: &'durağan metin,
+    /// En az ve en çok argüman sayısı.
+    açık en_az: dboy,
+    açık en_çok: dboy,
+}
+
+sabit işlev t(kod: Opkod, adet: dboy, ad: &'durağan metin, en_az: dboy, en_çok: dboy) -> Tanım {
+    Tanım { kod, adet, ad, en_az, en_çok }
+}
+
+açık sabit TABLO: &[Tanım] = &[
+    t(Opkod::Print, 3, "PRINT", 1, 1),
+    t(Opkod::Input, 4, "INPUT", 1, 1),
+    t(Opkod::Set, 5, "SET", 2, 2),
+    t(Opkod::Load, 6, "LOAD", 2, 2),
+    t(Opkod::Toplanabilir, 7, "ADD", 3, 3),
+    t(Opkod::Çıkarılabilir, 8, "SUB", 3, 3),
+    t(Opkod::Çarpılabilir, 9, "MUL", 3, 3),
+    t(Opkod::Div, 10, "DIV", 3, 3),
+    t(Opkod::Mod, 11, "MOD", 3, 3),
+    t(Opkod::Eşit, 12, "EQ", 3, 3),
+    t(Opkod::Lt, 13, "LT", 3, 3),
+    t(Opkod::Gt, 14, "GT", 3, 3),
+    t(Opkod::If, 15, "IF", 1, 1),
+    t(Opkod::Else, 16, "ELSE", 0, 0),
+    t(Opkod::While, 17, "WHILE", 1, 1),
+    t(Opkod::End, 18, "END", 0, 0),
+    t(Opkod::Func, 19, "FUNC", 1, 1),
+    t(Opkod::Call, 20, "CALL", 1, 1),
+    t(Opkod::Return, 21, "RETURN", 0, 1),
+    t(Opkod::Cat, 22, "CAT", 3, 3),
+    t(Opkod::Len, 23, "LEN", 2, 2),
+    t(Opkod::Nop, 24, "NOP", 0, dboy::MAX),
+    // Şartname v1.0 tablosunda olmayan uzantılar: Python'un int() ve // işlemleri için.
+    t(Opkod::Int, 25, "INT", 2, 2),
+    t(Opkod::IDiv, 26, "IDIV", 3, 3),
+];
+
+açık işlev adetten(adet: dboy) -> Seçenek<&'durağan Tanım> {
+    TABLO.yinele().bul(|t| t.adet == adet)
+}
+
+açık işlev tanımı(kod: Opkod) -> &'durağan Tanım {
+    TABLO.yinele().bul(|t| t.kod == kod).aç_mesajla("her opcode tabloda olmalı")
+}
+
+#[yapılandırma(sına)]
+modül sınamalar {
+    kullan üst::*;
+
+    #[sına]
+    işlev tablo_kesintisiz_ve_tekil() {
+        her (i, t) içinde TABLO.yinele().numarala() {
+            eşit_doğrula!(t.adet, i + 3, "{}", t.ad);
+            eşit_doğrula!(tanımı(t.kod).adet, t.adet);
+        }
+    }
+}

@@ -1,0 +1,183 @@
+//! Pyh0n m1n1 -> C. Çalışma zamanı üretilen dosyaya gömülür; tek .c dosyası çıkar.
+
+kullan sandık::harf_tablosu;
+kullan sandık::program::*;
+kullan standart::biçim::Yazılabilir;
+
+sabit ÇALIŞMA_ZAMANI: &metin = metin_dahil_et!("calisma_zamani.c");
+
+açık işlev üret(p: &Program) -> Metin {
+    tanımla değişken ü = Üretici { p, metinler: Vektör::yeni(), kod: Metin::yeni(), çevrim: 0 };
+    her f içinde &p.işlevler {
+        ü.iliştir(0, &biçimle!("static void f{}(void) {{", p.slotlar[f.slot]));
+        ü.gövde(1, &f.gövde);
+        ü.iliştir(0, "}\n");
+    }
+    ü.iliştir(0, "static void program(void) {");
+    ü.gövde(1, &p.gövde);
+    ü.iliştir(0, "}\n");
+
+    tanımla değişken baş = Metin::kaynaktan(ÇALIŞMA_ZAMANI);
+    her no içinde &p.slotlar {
+        tanımla _ = akışa_yazdır!(baş, "static Deger s{no};");
+    }
+    tanımla değişken kurulum = Metin::yeni();
+    her (slot, bayt_dizisi) içinde &p.veri {
+        tanımla no = p.slotlar[*slot];
+        dizi(&değişken baş, &biçimle!("v{no}"), bayt_dizisi);
+        tanımla _ = akışa_yazdır!(kurulum, "    s{no} = metin(v{no}, {});", bayt_dizisi.uzunluk());
+    }
+    her (i, bayt_dizisi) içinde ü.metinler.yinele().numarala() {
+        dizi(&değişken baş, &biçimle!("mb{i}"), bayt_dizisi);
+        tanımla _ = akışa_yazdır!(baş, "static Deger m{i};");
+        tanımla _ = akışa_yazdır!(kurulum, "    m{i} = metin(mb{i}, {});", bayt_dizisi.uzunluk());
+    }
+    her f içinde &p.işlevler {
+        tanımla _ = akışa_yazdır!(baş, "static void f{}(void);", p.slotlar[f.slot]);
+    }
+    biçimle!("{baş}\n{}int main(void) {{\n    baslat();\n{kurulum}    program();\n    return 0;\n}}\n", ü.kod)
+}
+
+/// Uzun dizgi sabitleri MSVC'de sınıra takılır; bu yüzden bayt dizisi yazılır.
+işlev dizi(çıktı: &değişken Metin, ad: &metin, bayt_dizisi: &[d8]) {
+    tanımla yorum: Metin = harf_tablosu::metne_çöz(&bayt_dizisi[..bayt_dizisi.uzunluk().en_küçük(40)])
+        .karakterler()
+        .eşle(|k| eğer k.is_control() || eşleşir_mi!(k, '*' | '/' | '\\' | '?') { ' ' } değilse { k })
+        .biriktir();
+    tanımla _ = akışa_yaz!(çıktı, "static const unsigned char {ad}[] = {{");
+    her (i, b) içinde bayt_dizisi.yinele().numarala() {
+        tanımla _ = akışa_yaz!(çıktı, "{}{b},", eğer i % 24 == 0 && i > 0 { "\n    " } değilse { "" });
+    }
+    tanımla _ = akışa_yazdır!(çıktı, "0}}; /* {yorum} */");
+}
+
+yapı Üretici<'a> {
+    p: &'a Program,
+    metinler: Vektör<Vektör<d8>>,
+    kod: Metin,
+    çevrim: dboy,
+}
+
+uygula Üretici<'_> {
+    işlev iliştir(&değişken kendi, girinti: dboy, satır: &metin) {
+        her _ içinde 0..girinti {
+            kendi.kod.metin_ekle("    ");
+        }
+        kendi.kod.metin_ekle(satır);
+        kendi.kod.ekle('\n');
+    }
+
+    işlev gövde(&değişken kendi, g: dboy, deyimler: &[Deyim]) {
+        her d içinde deyimler {
+            kendi.iliştir(g, &biçimle!("satir_no = {};", d.satır));
+            kendi.deyim(g, d);
+        }
+    }
+
+    işlev deyim(&değişken kendi, g: dboy, d: &Deyim) {
+        eşleştir &d.eylem {
+            Eylem::Yazdır(a) => {
+                tanımla a = kendi.işlenen(a);
+                kendi.iliştir(g, &biçimle!("yaz({a}, 1);"));
+            }
+            Eylem::Oku(h) => {
+                tanımla ata = kendi.ata(*h, "satir_oku()");
+                kendi.iliştir(g, &ata);
+            }
+            Eylem::Tekli(cins, h, a) => {
+                tanımla a = kendi.işlenen(a);
+                tanımla ifade = eşleştir cins {
+                    TekliTür::Aktar => a,
+                    TekliTür::Boy => biçimle!("boy({a})"),
+                    TekliTür::Tamsayı => biçimle!("tamsayi({a})"),
+                };
+                tanımla ata = kendi.ata(*h, &ifade);
+                kendi.iliştir(g, &ata);
+            }
+            Eylem::İkili(cins, h, a, b) => {
+                tanımla (a, b) = (kendi.işlenen(a), kendi.işlenen(b));
+                tanımla işlem = eşleştir cins {
+                    İkiliTür::Artı => "arti",
+                    İkiliTür::Eksi => "eksi",
+                    İkiliTür::Çarpı => "carpi",
+                    İkiliTür::Bölü => "bolu",
+                    İkiliTür::Kalan => "kalan",
+                    İkiliTür::TamBölü => "tam_bolu",
+                    İkiliTür::Eş => "es",
+                    İkiliTür::Küçük => "kucuk",
+                    İkiliTür::Büyük => "buyuk",
+                    İkiliTür::Yapıştır => "yapistir",
+                };
+                // C argüman sırasını belirlemez; stdin'den iki kez okununca sıra önemlidir.
+                tanımla ata = kendi.ata(*h, &biçimle!("{işlem}(a, b)"));
+                kendi.iliştir(g, &biçimle!("{{ Deger a = {a}; Deger b = {b}; {ata} }}"));
+            }
+            Eylem::Eğer(k, doğruysa, yanlışsa) => {
+                tanımla k = kendi.işlenen(k);
+                kendi.iliştir(g, &biçimle!("if (dogru_mu({k})) {{"));
+                kendi.gövde(g + 1, doğruysa);
+                eğer !yanlışsa.boş_mu() {
+                    kendi.iliştir(g, "} else {");
+                    kendi.gövde(g + 1, yanlışsa);
+                }
+                kendi.iliştir(g, "}");
+            }
+            Eylem::Sürece(k, gövde) => {
+                tanımla k = kendi.işlenen(k);
+                kendi.iliştir(g, &biçimle!("while (dogru_mu({k})) {{"));
+                kendi.gövde(g + 1, gövde);
+                kendi.iliştir(g + 1, &biçimle!("satir_no = {};", d.satır));
+                kendi.iliştir(g, "}");
+            }
+            Eylem::Çağır(slot) => {
+                tanımla no = kendi.p.slotlar[*slot];
+                kendi.iliştir(g, &biçimle!("cagri_gir(); f{no}(); derinlik--;"));
+            }
+            Eylem::Döndür(slot, a) => {
+                eğer tanımla Var(a) = a {
+                    tanımla a = kendi.işlenen(a);
+                    tanımla ata = kendi.ata(Hedef::Slot(*slot), &a);
+                    kendi.iliştir(g, &ata);
+                }
+                kendi.iliştir(g, "return;");
+            }
+            Eylem::Tekrar(adet, gövde) => {
+                eğer gövde.boş_mu() {
+                    döndür;
+                }
+                tanımla i = kendi.çevrim;
+                kendi.çevrim += 1;
+                kendi.iliştir(g, &biçimle!("{{ uint64_t i{i}; for (i{i} = 0; i{i} < UINT64_C({adet}); i{i}++) {{"));
+                kendi.gövde(g + 1, gövde);
+                kendi.iliştir(g, "} }");
+            }
+        }
+    }
+
+    işlev ata(&kendi, h: Hedef, ifade: &metin) -> Metin {
+        eşleştir h {
+            Hedef::Stdout => biçimle!("yaz({ifade}, 0);"),
+            Hedef::Slot(s) => biçimle!("ata(&s{}, {ifade});", kendi.p.slotlar[s]),
+        }
+    }
+
+    işlev işlenen(&değişken kendi, i: &İşlenen) -> Metin {
+        eşleştir i {
+            İşlenen::Stdin => "satir_oku()".içine(),
+            İşlenen::Tam(t64::MIN) => "tam(INT64_MIN)".içine(),
+            İşlenen::Tam(n) => biçimle!("tam(INT64_C({n}))"),
+            İşlenen::Ondalık(n) => biçimle!("ondalik({n:e})"),
+            İşlenen::Yazı(y) => {
+                tanımla i = kendi.metinler.yinele().konum(|m| m == y).aç_yoksa_hesapla(|| {
+                    kendi.metinler.ekle(y.çoğalt());
+                    kendi.metinler.uzunluk() - 1
+                });
+                biçimle!("al(m{i})")
+            }
+            İşlenen::Slot(s) => {
+                tanımla no = kendi.p.slotlar[*s];
+                biçimle!("oku_slot(&s{no}, \"{no}\")")
+            }
+        }
+    }
+}

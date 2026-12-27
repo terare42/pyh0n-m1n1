@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Pyh0n m1n1 Çevirici</title>
+<link rel="stylesheet" href="ortak.css">
+<style>
+body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; }
+header { display: flex; align-items: center; gap: 16px; padding: 12px 16px; background: var(--birincil); border-bottom: 1px solid var(--kenar); }
+h1 { font-size: 15px; font-weight: 600; }
+.yon { display: flex; margin: 0 auto; border: 1px solid var(--kenar-guclu); border-radius: 6px; overflow: hidden; }
+.yon label { position: relative; padding: 6px 16px; cursor: pointer; transition: background-color .15s; }
+.yon label + label { border-left: 1px solid var(--kenar-guclu); }
+.yon label:hover { background: var(--yuzey); }
+.yon input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.yon label:has(:checked) { background: var(--vurgu); color: var(--vurgu-ustu); font-weight: 600; }
+.yon label:has(:focus-visible) { outline: 2px solid var(--odak); outline-offset: -3px; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+main section { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+main section + section { border-left: 1px solid var(--kenar-guclu); }
+.ust { display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 16px; background: var(--kart); border-bottom: 1px solid var(--kenar); }
+.ust h2 { font-size: 13px; font-weight: 600; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.govde { position: relative; min-height: 0; }
+.bos { position: absolute; top: 48px; left: 72px; right: 24px; color: var(--soluk); pointer-events: none; font-size: 14px; }
+.eski .duzenleyici { opacity: .5; }
+#sorunlar { max-height: 160px; overflow: auto; border-top: 1px solid var(--kenar); background: var(--kart); }
+footer { display: flex; justify-content: space-between; gap: 16px; padding: 4px 16px; background: var(--birincil); border-top: 1px solid var(--kenar); color: var(--soluk); font-size: 12px; min-height: 28px; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pyh0n m1n1 Çevirici</h1>
+  <div class="yon" role="radiogroup" aria-label="Çeviri yönü">
+    <label><input type="radio" name="yon" value="py" checked> Python → Pyh0n m1n1</label>
+    <label><input type="radio" name="yon" value="p01"> Pyh0n m1n1 → Python</label>
+  </div>
+  <button class="dugme cerceve" id="degistir" data-ikon="cevir" title="Sonucu kaynağa al ve yönü çevir">Yer değiştir</button>
+</header>
+<main>
+  <section aria-labelledby="kaynak-ad">
+    <div class="ust">
+      <h2 id="kaynak-ad"></h2>
+      <button class="dugme" id="ornek" data-ikon="dosya">Örnek</button>
+      <button class="dugme" id="ac" data-ikon="ac" title="Dosya aç (Ctrl+O)">Aç</button>
+      <button class="dugme" id="temizle" data-ikon="temizle">Temizle</button>
+    </div>
+    <div class="govde" id="kaynak"><p class="bos" id="bos"></p></div>
+  </section>
+  <section aria-labelledby="sonuc-ad">
+    <div class="ust">
+      <h2 id="sonuc-ad"></h2>
+      <button class="dugme" id="kopyala" data-ikon="kopyala">Kopyala</button>
+      <button class="dugme" id="kaydet" data-ikon="kaydet" title="Sonucu kaydet (Ctrl+S)">Kaydet</button>
+    </div>
+    <div class="govde" id="sonuc"></div>
+  </section>
+</main>
+<div id="sorunlar" hidden></div>
+<footer><span id="durum" role="status"></span><span id="konum"></span></footer>
+<script src="ortak.js"></script>
+<script src="cevirici.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+01000110.01101001.01111010.01111010 /
+01000010.01110101.01111010.01111010 /
+0x1 /
+0x1 /
+0x1 /
+0x1 /
+0x1 /
+{
+  xxxxx.xx00110100xx.*1* /
+  xxxxxxxxxxxxx.xx00110101xx.xx00110100xx.*21* /
+  xxxxxxxxxxxxxxxxx.xx00110101xx /
+    xxxxx.xx00110110xx.xx00111000xx /
+    xxxxxxxxxxx.xx00110111xx.xx00110100xx.*3* /
+    xxxxxxxxxxxxxxx.xx00110111xx / xxxxxxxxxxxxxxxx / xxxxxxxxxxxxxxxxxxxxxx.xx00110110xx.xx00110110xx.xx00110010xx / xxxxxxxxxxxxxxxxxx /
+    xxxxxxxxxxx.xx00110111xx.xx00110100xx.*5* /
+    xxxxxxxxxxxxxxx.xx00110111xx / xxxxxxxxxxxxxxxx / xxxxxxxxxxxxxxxxxxxxxx.xx00110110xx.xx00110110xx.xx00110011xx / xxxxxxxxxxxxxxxxxx /
+    xxxxxxxxxxxxxxx.xx00110110xx / xxx.xx00110110xx / xxxxxxxxxxxxxxxx / xxx.xx00110100xx / xxxxxxxxxxxxxxxxxx /
+    xxxxxxx.xx00110100xx.xx00110100xx.*1* /
+    xxxxxxxxxxxxx.xx00110101xx.xx00110100xx.*21* /
+  xxxxxxxxxxxxxxxxxx /
+}

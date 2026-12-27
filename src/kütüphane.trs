@@ -1,0 +1,26 @@
+//! Pyh0n m1n1: derleyici, çevirici ve iki pencereli programın ortak kitaplığı.
+
+açık modül c_uret;
+açık modül cozumle;
+modül deger;
+modül harf_tablosu;
+açık modül insa;
+#[yapılandırma(kayan_pencereler)]
+modül istek;
+açık modül opkod;
+modül p01_yazici;
+#[yapılandırma(kayan_pencereler)]
+açık modül pencere;
+açık modül pm12py;
+açık modül program;
+açık modül py2pm1;
+modül py_agac;
+modül py_simge;
+açık modül sorun;
+açık modül yorumla;
+
+#[yapılandırma(sına)]
+modül testler;
+
+/// Derin çağrılar yorumlayıcının kendi yığınını kullandığı için geniş bir yığın ayrılır.
+açık sabit YIĞIN: dboy = 512 << 20;

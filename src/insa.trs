@@ -1,0 +1,138 @@
+//! Üretilen C dosyasını gerçek bir çalıştırılabilir dosyaya derler.
+//! Sıra: PM1_CC değişkeni, gcc, clang, cc; Windows'ta bunlar yoksa Visual Studio (cl).
+
+kullan standart::path::{Yol, YolTamponu};
+kullan standart::süreç::{Komut, Output, Stdio};
+
+sayım Derleyici {
+    /// gcc / clang ile aynı seçenekleri alan komut
+    Gcc(Metin),
+    /// vcvars64.bat yolu
+    Msvc(YolTamponu),
+}
+
+açık işlev derle(c_kodu: &metin, hedef: &Yol) -> Sonuç<Metin, Metin> {
+    tanımla derleyici = araştır()?;
+    tanımla klasör = GeçiciKlasör::aç_kısayı()?;
+    tanımla kaynak = klasör.0.birleştir("program.c");
+    standart::dosya_sistemi::akışa_yaz(&kaynak, c_kodu).hatayı_eşle(|e| biçimle!("C dosyası yazılamadı: {e}"))?;
+    tanımla çıkan = klasör.0.birleştir("program.exe");
+    tanımla (ad, sonuç) = eşleştir &derleyici {
+        Derleyici::Gcc(komut) => (komut.çoğalt(), gcc(komut, &klasör.0)),
+        Derleyici::Msvc(vcvars) => ("cl (Visual Studio)".metne(), msvc(vcvars, &klasör.0)),
+    };
+    tanımla sonuç = sonuç.hatayı_eşle(|e| biçimle!("{ad} başlatılamadı: {e}"))?;
+    eğer !sonuç.status.success() || !çıkan.mevcut_mu() {
+        döndür Hata(biçimle!(
+            "{ad} derleyemedi:\n{}{}",
+            Metin::from_utf8_lossy(&sonuç.standart_çıkış),
+            Metin::from_utf8_lossy(&sonuç.stderr)
+        ));
+    }
+    standart::dosya_sistemi::copy(&çıkan, hedef).hatayı_eşle(|e| biçimle!("{} yazılamadı: {e}", hedef.display()))?;
+    Tamam(ad)
+}
+
+işlev araştır() -> Sonuç<Derleyici, Metin> {
+    eğer tanımla Tamam(komut) = standart::ortam::var("PM1_CC") {
+        eğer çalışıyor_mu(&komut) {
+            döndür Tamam(Derleyici::Gcc(komut));
+        }
+        döndür Hata(biçimle!("PM1_CC ile verilen derleyici çalışmıyor: {komut}"));
+    }
+    her aday içinde ["gcc", "clang", "cc"] {
+        eğer çalışıyor_mu(aday) {
+            döndür Tamam(Derleyici::Gcc(aday.metne()));
+        }
+    }
+    vcvars_bul().eşle(Derleyici::Msvc).ok_or_else(|| {
+        "C derleyicisi bulunamadı. gcc, clang ya da Visual Studio C++ araçlarını kur \
+         (ya da PM1_CC ile yolunu ver). Derlemeden denemek için: pm1 run"
+            .metne()
+    })
+}
+
+/// Pencereli programdan çağrılınca boş konsol pencereleri açılıp kapanmasın.
+işlev komut_kur(ad: uygula ReferansGibi<standart::ffi::OsStr>) -> Komut {
+    #[izin_ver(unused_mut)]
+    tanımla değişken k = Komut::yeni(ad);
+    #[yapılandırma(kayan_pencereler)]
+    standart::os::kayan_pencereler::süreç::CommandExt::creation_flags(&değişken k, 0x0800_0000);
+    k
+}
+
+işlev çalışıyor_mu(komut: &metin) -> mantıksal {
+    komut_kur(komut)
+        .arg("--version")
+        .standart_giriş(Stdio::null())
+        .standart_çıkış(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|d| d.success())
+}
+
+işlev gcc(komut: &metin, klasör: &Yol) -> standart::gç::Sonuç<Output> {
+    tanımla değişken k = komut_kur(komut);
+    k.current_dir(klasör).argümanlar(["-O2", "-std=gnu99", "-ffp-contract=off", "-o", "program.exe", "program.c"]);
+    eğer yapılandırma!(kayan_pencereler) {
+        k.argümanlar(["-static", "-Wl,--stack,268435456"]);
+    }
+    k.arg("-lm").output()
+}
+
+#[yapılandırma(kayan_pencereler)]
+işlev vcvars_bul() -> Seçenek<YolTamponu> {
+    tanımla kök = YolTamponu::kaynaktan(standart::ortam::var_os("ProgramFiles(x86)")?);
+    tanımla vswhere = kök.birleştir("Microsoft Visual Studio/Installer/vswhere.exe");
+    tanımla çıktı = komut_kur(vswhere)
+        .argümanlar(["-latest", "-products", "*", "-utf8", "-property", "installationPath"])
+        .argümanlar(["-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"])
+        .output()
+        .ok()?;
+    tanımla yol = Metin::from_utf8_lossy(&çıktı.standart_çıkış).kırp().metne();
+    tanımla vcvars = YolTamponu::kaynaktan(yol).birleştir("VC/Auxiliary/Build/vcvars64.bat");
+    vcvars.mevcut_mu().then_some(vcvars)
+}
+
+#[yapılandırma(kayan_pencereler)]
+işlev msvc(vcvars: &Yol, klasör: &Yol) -> standart::gç::Sonuç<Output> {
+    kullan standart::os::kayan_pencereler::süreç::CommandExt;
+    // Yol ortam değişkeniyle geçer; tırnak ve boşluk sorunu çıkmaz.
+    komut_kur("cmd.exe")
+        .raw_arg(
+            "/d /s /c \"call \"%PM1_VCVARS%\" >nul && cl /nologo /utf-8 /O2 /fp:precise /MT /W3 \
+             /D_CRT_SECURE_NO_WARNINGS /Fe:program.exe program.c /link /STACK:268435456\"",
+        )
+        .ortam("PM1_VCVARS", vcvars)
+        .current_dir(klasör)
+        .output()
+}
+
+#[yapılandırma(not(kayan_pencereler))]
+işlev vcvars_bul() -> Seçenek<YolTamponu> {
+    Yok
+}
+
+#[yapılandırma(not(kayan_pencereler))]
+işlev msvc(_: &Yol, _: &Yol) -> standart::gç::Sonuç<Output> {
+    Hata(standart::gç::HataÖzelliği::other("Visual Studio yalnız Windows'ta var"))
+}
+
+yapı GeçiciKlasör(YolTamponu);
+
+uygula GeçiciKlasör {
+    işlev aç_kısayı() -> Sonuç<Kendi, Metin> {
+        tanımla an = standart::zaman::SystemTime::şimdi()
+            .duration_since(standart::zaman::UNIX_EPOCH)
+            .map_or(0, |s| s.as_nanos());
+        tanımla yol = standart::ortam::temp_dir().birleştir(biçimle!("pm1-{}-{an}", standart::süreç::id()));
+        standart::dosya_sistemi::create_dir(&yol).hatayı_eşle(|e| biçimle!("geçici klasör açılamadı: {e}"))?;
+        Tamam(GeçiciKlasör(yol))
+    }
+}
+
+uygula Bırakılabilir için GeçiciKlasör {
+    işlev bırak(&değişken kendi) {
+        tanımla _ = standart::dosya_sistemi::klasörü_tümden_sil(&kendi.0);
+    }
+}

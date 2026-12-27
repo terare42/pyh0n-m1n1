@@ -1,0 +1,169 @@
+//! Pyh0n m1n1 komut satırı aracı.
+
+kullan pm1::{YIĞIN, c_uret, cozumle, insa, pm12py, py2pm1, yorumla};
+kullan standart::gç::{BufWriter, IsTerminal, Yazılabilir, standart_giriş, standart_çıkış};
+kullan standart::path::{Yol, YolTamponu};
+kullan standart::süreç::ÇıkışKodu;
+
+sabit YARDIM: &metin = "\
+Pyh0n m1n1
+
+Kullanım:
+  pm1                                 stüdyo penceresini açar (Windows)
+  pm1 studyo [dosya]                  dosyayı stüdyoda açar
+  pm1 run    program.p01              programı doğrudan çalıştırır
+  pm1 build  program.p01 [-o çıktı]   bağımsız çalıştırılabilir dosya üretir
+  pm1 build  program.p01 --c [-o çıktı.c]   yalnız C kodunu yazar
+  pm1 py2pm1 program.py  [-o çıktı.p01]     Python'dan çevirir
+  pm1 pm12py program.p01 [-o çıktı.py]      Python 3'e çevirir
+
+Çevirilerde -o verilmezse sonuç ekrana yazılır.
+build için gcc, clang ya da (Windows'ta) Visual Studio C++ araçları gerekir; PM1_CC ile derleyici seçilir.";
+
+yapı Seçimler {
+    komut: Metin,
+    kaynak: YolTamponu,
+    çıktı: Seçenek<YolTamponu>,
+    yalnız_c: mantıksal,
+}
+
+işlev seçimleri_oku() -> Sonuç<Seçimler, Metin> {
+    tanımla değişken verilenler = standart::ortam::args_os().atla(1);
+    tanımla komut = verilenler.sonraki().yoksa_hata(YARDIM)?.kayıplı_metne().into_owned();
+    eğer ["yardım", "help", "--help", "-h", "/?"].içerir(&komut.metin_olarak()) {
+        döndür Hata(YARDIM.içine());
+    }
+    eğer !["run", "build", "py2pm1", "pm12py"].içerir(&komut.metin_olarak()) {
+        döndür Hata(biçimle!("bilinmeyen komut: {komut}\n\n{YARDIM}"));
+    }
+    tanımla (değişken kaynak, değişken çıktı, değişken yalnız_c) = (Yok, Yok, yanlış);
+    sürece tanımla Var(a) = verilenler.sonraki() {
+        eşleştir a.to_str() {
+            Var("-o") => çıktı = Var(YolTamponu::kaynaktan(verilenler.sonraki().yoksa_hata("-o bir dosya adı ister")?)),
+            Var("--c") eğer komut == "build" => yalnız_c = doğru,
+            Var(s) eğer s.ile_başlar('-') => döndür Hata(biçimle!("bilinmeyen seçenek: {s}")),
+            _ eğer kaynak.yok_mu() => kaynak = Var(YolTamponu::kaynaktan(a)),
+            _ => döndür Hata(biçimle!("fazladan argüman: {}", a.kayıplı_metne())),
+        }
+    }
+    eğer komut == "run" && çıktı.var_mı() {
+        döndür Hata("run komutu -o almaz".içine());
+    }
+    Tamam(Seçimler { komut, kaynak: kaynak.yoksa_hata("kaynak dosya verilmedi")?, çıktı, yalnız_c })
+}
+
+işlev dosyayı_oku(yol: &Yol) -> Sonuç<Metin, Metin> {
+    standart::dosya_sistemi::metne_oku(yol).hatayı_eşle(|e| biçimle!("{} okunamadı: {e}", yol.display()))
+}
+
+/// Kaynağın üstüne yazmayı engeller.
+işlev dosyaya_yaz(kaynak: &Yol, yol: &Yol, içerik: &metin) -> Sonuç<(), Metin> {
+    tanımla aynı = eşleşir_mi!((kaynak.canonicalize(), yol.canonicalize()), (Tamam(a), Tamam(b)) eğer a == b);
+    eğer aynı {
+        döndür Hata("çıktı dosyası kaynakla aynı olamaz".içine());
+    }
+    standart::dosya_sistemi::akışa_yaz(yol, içerik).hatayı_eşle(|e| biçimle!("{} yazılamadı: {e}", yol.display()))
+}
+
+işlev bildir(uyarılar: &[Metin]) {
+    uyarılar.yinele().her_biri(|u| hata_yazdır!("uyarı: {u}"));
+}
+
+işlev metni_ver(s: &Seçimler, içerik: &metin) -> Sonuç<(), Metin> {
+    eşleştir &s.çıktı {
+        Var(yol) => dosyaya_yaz(&s.kaynak, yol, içerik),
+        Yok => {
+            yaz!("{içerik}");
+            Tamam(())
+        }
+    }
+}
+
+işlev çalıştır(s: Seçimler) -> Sonuç<(), Metin> {
+    tanımla kaynak = dosyayı_oku(&s.kaynak)?;
+    tanımla ad = s.kaynak.display().metne();
+    eğer s.komut == "py2pm1" {
+        tanımla (p01, uyarılar) = py2pm1::çevir(&kaynak).hatayı_eşle(|e| e.göster(&ad))?;
+        bildir(&uyarılar);
+        cozumle::çözümle(&p01).hatayı_eşle(|e| biçimle!("üretilen program geçersiz: {}", e.göster("çıktı")))?;
+        döndür metni_ver(&s, &p01);
+    }
+    tanımla program = cozumle::çözümle(&kaynak).hatayı_eşle(|e| e.göster(&ad))?;
+    bildir(&program.uyarılar);
+    eşleştir s.komut.metin_olarak() {
+        "run" => {
+            // Karşısında bekleyen biri varsa (uçbirim ya da stüdyo) her satır hemen görünür.
+            tanımla canlı = standart_çıkış().is_terminal() || standart::ortam::var_os("PM1_CANLI").var_mı();
+            tanımla çıkış: Kutu<dinamik Yazılabilir> =
+                eğer canlı { Kutu::yeni(standart_çıkış().kilitle()) } değilse { Kutu::yeni(BufWriter::yeni(standart_çıkış().kilitle())) };
+            yorumla::çalıştır(&program, standart_giriş().kilitle(), çıkış).hatayı_eşle(|e| e.göster(&ad))
+        }
+        "pm12py" => metni_ver(&s, &pm12py::çevir(&program).hatayı_eşle(|e| e.göster(&ad))?),
+        _ eğer s.yalnız_c => metni_ver(&s, &c_uret::üret(&program)),
+        _ => {
+            tanımla hedef = eşleştir &s.çıktı {
+                Var(yol) => yol.çoğalt(),
+                Yok => s.kaynak.with_extension(standart::ortam::consts::EXE_EXTENSION),
+            };
+            eğer hedef == s.kaynak {
+                döndür Hata("çıktı dosyası kaynakla aynı olamaz; -o ile başka bir ad ver".içine());
+            }
+            tanımla derleyici = insa::derle(&c_uret::üret(&program), &hedef)?;
+            hata_yazdır!("{} hazır ({derleyici})", hedef.display());
+            Tamam(())
+        }
+    }
+}
+
+/// Komut yoksa ya da yalnız bir dosya verildiyse (çift tıklama, sürükleyip bırakma) stüdyo istenmiştir.
+işlev stüdyo_isteği() -> Seçenek<Seçenek<YolTamponu>> {
+    tanımla verilenler: Vektör<_> = standart::ortam::args_os().atla(1).biriktir();
+    eşleştir verilenler.as_slice() {
+        [] => Var(Yok),
+        [komut] eğer komut == "studyo" => Var(Yok),
+        [komut, dosya] eğer komut == "studyo" => Var(Var(YolTamponu::kaynaktan(dosya))),
+        [dosya] eğer Yol::yeni(dosya).uzantı().is_some_and(|u| u == "p01" || u == "py") => {
+            Var(Var(YolTamponu::kaynaktan(dosya)))
+        }
+        _ => Yok,
+    }
+}
+
+#[yapılandırma(kayan_pencereler)]
+işlev stüdyoyu_aç(dosya: Seçenek<YolTamponu>) -> Sonuç<(), Metin> {
+    pm1::pencere::konsoldan_ayrıl(dosya.as_deref())?;
+    pm1::pencere::r#aç(pm1::pencere::Uygulama::Stüdyo, dosya)
+}
+
+#[yapılandırma(not(kayan_pencereler))]
+işlev stüdyoyu_aç(_: Seçenek<YolTamponu>) -> Sonuç<(), Metin> {
+    Hata(YARDIM.içine())
+}
+
+işlev ana() -> ÇıkışKodu {
+    eğer tanımla Var(dosya) = stüdyo_isteği() {
+        döndür eşleştir stüdyoyu_aç(dosya) {
+            Tamam(()) => ÇıkışKodu::SUCCESS,
+            Hata(ileti) => {
+                hata_yazdır!("hata: {ileti}");
+                ÇıkışKodu::FAILURE
+            }
+        };
+    }
+    tanımla iş = standart::iş_parçacığı::Builder::yeni().stack_size(YIĞIN).başlat(|| seçimleri_oku().sonra(çalıştır));
+    eşleştir iş.eşle(|i| i.birleştir()) {
+        Tamam(Tamam(Tamam(()))) => ÇıkışKodu::SUCCESS,
+        Tamam(Tamam(Hata(ileti))) => {
+            eğer ileti == YARDIM {
+                yazdır!("{YARDIM}");
+                döndür ÇıkışKodu::SUCCESS;
+            }
+            hata_yazdır!("hata: {ileti}");
+            ÇıkışKodu::FAILURE
+        }
+        _ => {
+            hata_yazdır!("hata: beklenmeyen iç hata");
+            ÇıkışKodu::FAILURE
+        }
+    }
+}

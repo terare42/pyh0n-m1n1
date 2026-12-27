@@ -1,0 +1,27 @@
+//! Bütün aşamaların kullandığı hata türü.
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+açık yapı Arıza {
+    /// 1'den başlar; 0 ise konum bilinmiyor demektir.
+    açık satır: dboy,
+    açık sütun: dboy,
+    açık ileti: Metin,
+}
+
+uygula Arıza {
+    açık işlev konumlu(satır: dboy, sütun: dboy, ileti: uygula HedefeDönüşür<Metin>) -> Kendi {
+        Arıza { satır, sütun, ileti: ileti.içine() }
+    }
+
+    açık işlev genel(ileti: uygula HedefeDönüşür<Metin>) -> Kendi {
+        Arıza { satır: 0, sütun: 0, ileti: ileti.içine() }
+    }
+
+    açık işlev göster(&kendi, dosya: &metin) -> Metin {
+        eşleştir (kendi.satır, kendi.sütun) {
+            (0, _) => kendi.ileti.çoğalt(),
+            (s, 0) => biçimle!("{dosya}:{s}: {}", kendi.ileti),
+            (s, k) => biçimle!("{dosya}:{s}:{k}: {}", kendi.ileti),
+        }
+    }
+}

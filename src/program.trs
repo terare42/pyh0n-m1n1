@@ -1,0 +1,97 @@
+//! Ayrıştırılmış program ağacı. Yorumlayıcı, C üretici ve Python üretici bunu kullanır.
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+açık sayım İşlenen {
+    /// Satır 0: stdin'den bir satır okur.
+    Stdin,
+    Tam(t64),
+    Ondalık(k64),
+    Yazı(Vektör<d8>),
+    /// `Program::slotlar` içindeki sıra.
+    Slot(dboy),
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, Kopya, KısmiEşit)]
+açık sayım Hedef {
+    /// Satır 1: değeri satır sonu eklemeden stdout'a yazar.
+    Stdout,
+    Slot(dboy),
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, Kopya, KısmiEşit)]
+açık sayım TekliTür {
+    Aktar,
+    Boy,
+    Tamsayı,
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, Kopya, KısmiEşit)]
+açık sayım İkiliTür {
+    Artı,
+    Eksi,
+    Çarpı,
+    Bölü,
+    Kalan,
+    TamBölü,
+    Eş,
+    Küçük,
+    Büyük,
+    Yapıştır,
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+açık sayım Eylem {
+    Yazdır(İşlenen),
+    Oku(Hedef),
+    Tekli(TekliTür, Hedef, İşlenen),
+    İkili(İkiliTür, Hedef, İşlenen, İşlenen),
+    Eğer(İşlenen, Vektör<Deyim>, Vektör<Deyim>),
+    Sürece(İşlenen, Vektör<Deyim>),
+    /// İşlevin kimliği olan slot.
+    Çağır(dboy),
+    /// Dönüş değeri işlevin kendi kimlik slotuna yazılır.
+    Döndür(dboy, Seçenek<İşlenen>),
+    /// `3x{ ... }`
+    Tekrar(d64, Vektör<Deyim>),
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+açık yapı Deyim {
+    açık satır: dboy,
+    açık eylem: Eylem,
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir)]
+açık yapı İşlev {
+    açık slot: dboy,
+    açık gövde: Vektör<Deyim>,
+}
+
+#[türet(HataAyıklama, Varsayılan)]
+açık yapı Program {
+    /// Sıra -> kaynaktaki satır numarası.
+    açık slotlar: Vektör<d64>,
+    /// Program başlamadan yüklenen veri satırları.
+    açık veri: Vektör<(dboy, Vektör<d8>)>,
+    açık işlevler: Vektör<İşlev>,
+    açık gövde: Vektör<Deyim>,
+    açık uyarılar: Vektör<Metin>,
+}
+
+/// `sayılır` bloklarının iç içe sayısı `sınır`ı ilk aştığında o bloğun satırı.
+açık işlev derin_satır(gövde: &[Deyim], sınır: dboy, sayılır: &dinamik İşlevÖzelliği(&Eylem) -> mantıksal) -> Seçenek<dboy> {
+    gövde.yinele().find_map(|d| {
+        tanımla (a, b): (&[Deyim], &[Deyim]) = eşleştir &d.eylem {
+            Eylem::Eğer(_, a, b) => (a, b),
+            Eylem::Sürece(_, a) | Eylem::Tekrar(_, a) => (a, &[]),
+            _ => döndür Yok,
+        };
+        tanımla kalan = eğer sayılır(&d.eylem) {
+            tanımla Var(k) = sınır.denetimli_çıkar(1) değilse { döndür Var(d.satır) };
+            k
+        } değilse {
+            sınır
+        };
+        derin_satır(a, kalan, sayılır).or_else(|| derin_satır(b, kalan, sayılır))
+    })
+}

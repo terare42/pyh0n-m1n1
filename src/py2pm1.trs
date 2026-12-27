@@ -1,0 +1,1360 @@
+//! Python -> Pyh0n m1n1.
+//!
+//! Pyh0n m1n1'de tür yoktur; Python'un `+`, `print(True)`, `==` gibi türe bağlı davranışları burada çözülür.
+//! Bunun için program, tür bilgisi değişmez olana dek baştan sona gezilir (her geçiş kodu da üretir);
+//! hatalar yalnız son geçişte bildirilir, o geçişin kodu kullanılır.
+
+kullan standart::koleksiyonlar::{Sözlük, Küme};
+
+kullan sandık::sorun::Arıza;
+kullan sandık::harf_tablosu;
+kullan sandık::program::*;
+kullan sandık::py_agac::{Aritmetik, Kıyas, PyDeyim, PyDeyimTür, Tek, python_oku, İfade, İfadeTür};
+kullan sandık::p01_yazici::p01_yaz;
+
+tür S<T> = Sonuç<T, Arıza>;
+
+/// Bir değerin alabileceği türler; 0 "henüz bilinmiyor" demektir.
+tür Türler = d8;
+sabit TAM: Türler = 1;
+sabit ONDALIK: Türler = 2;
+sabit YAZI: Türler = 4;
+sabit MANTIK: Türler = 8;
+sabit TAMSI: Türler = TAM | MANTIK;
+sabit SAYI: Türler = TAMSI | ONDALIK;
+
+/// Değişken anahtarı -> türler. Genel değişken `x`, yerel `işlev:x` anahtarını kullanır.
+tür Ortam = Sözlük<Metin, Türler>;
+/// `None`: bu noktaya hiç ulaşılamaz.
+tür Akış = Seçenek<Ortam>;
+
+açık işlev çevir(kaynak: &metin) -> S<(Metin, Vektör<Metin>)> {
+    tanımla ağaç = python_oku(kaynak)?;
+    tanımla değişken ç = Çevirmen::kur(&ağaç)?;
+    döngü {
+        ç.geçiş(&ağaç)?;
+        eğer ç.bitim {
+            kır;
+        }
+        // Tür kümeleri yalnız büyür, bu yüzden döngü her zaman biter.
+        ç.bitim = !ç.değişti;
+    }
+    tanımla program = ç.bitir(&ağaç);
+    tanımla gövdeler = program.işlevler.yinele().eşle(|f| &f.gövde).zincirle([&program.gövde]);
+    eğer tanımla Var(satır) = gövdeler.süz_eşle(|g| derin_satır(g, EN_ÇOK_BLOK, &|_| doğru)).sonraki() {
+        tanımla ileti = biçimle!(
+            "bu kod Pyh0n m1n1'de {EN_ÇOK_BLOK} bloktan derine iniyor; `elif` ve `continue` da birer blok açar, işlevlere böl"
+        );
+        döndür Hata(Arıza::konumlu(satır, 0, ileti));
+    }
+    Tamam((p01_yaz(&program), program.uyarılar))
+}
+
+/// Çözümleyicinin iç içe blok sınırı; işlevin kendisi de bir blok sayılır.
+sabit EN_ÇOK_BLOK: dboy = 89;
+
+yapı İşlevBilgisi<'a> {
+    parametreler: &'a [Metin],
+    gövde: &'a [PyDeyim],
+    yereller: Küme<Metin>,
+}
+
+/// İçinde bulunulan döngü: `break` ve `continue` anındaki türler döngü sonuna taşınır.
+yapı DöngüDurumu {
+    no: dboy,
+    kırılan: Akış,
+    sürdürülen: Akış,
+}
+
+yapı Çevirmen<'a> {
+    işlevler: Sözlük<Metin, İşlevBilgisi<'a>>,
+    /// Programın herhangi bir yerinde atanan genel adlar.
+    genel_adlar: Küme<Metin>,
+
+    // Geçişler arasında büyüyen tür bilgisi
+    döngü_başı: Sözlük<dboy, Ortam>,
+    parametre_türü: Ortam,
+    dönüş_türü: Ortam,
+    /// Genel değişkenlere herhangi bir yerde / işlevlerin içinde atanan türler.
+    genel_türü: Ortam,
+    işlevde_atanan: Ortam,
+    /// Değer döndürmeden bitebilen işlevler.
+    boş_dönen: Küme<Metin>,
+    değişti: mantıksal,
+    bitim: mantıksal,
+
+    // Tek geçişin durumu
+    slotlar: Sözlük<Metin, dboy>,
+    slot_sayısı: dboy,
+    sabitler: Vektör<(dboy, Vektör<d8>)>,
+    çıkan_işlevler: Vektör<İşlev>,
+    sıradakiler: Vektör<Metin>,
+    tanımlananlar: Küme<Metin>,
+    çağrılar: Sözlük<Metin, Küme<Metin>>,
+    /// Genel düzeydeki çağrılar: satır, işlev ve o an tanımlı olanlar.
+    kökten: Vektör<(dboy, Metin, Küme<Metin>)>,
+    çıktı: Vektör<Deyim>,
+    fonk: Seçenek<Metin>,
+    çevre: Akış,
+    döngüler: Vektör<DöngüDurumu>,
+    geçici: dboy,
+    satır: dboy,
+}
+
+işlev kat(hedef: &değişken Akış, kaynak: Akış) {
+    eşleştir (hedef.as_mut(), kaynak) {
+        (Var(h), Var(k)) => k.tüketerek_yinele().her_biri(|(ad, t)| *h.girdi(ad).yoksa_yerleştir(0) |= t),
+        (Yok, k) => *hedef = k,
+        (_, Yok) => {}
+    }
+}
+
+/// Deyimin içinde, bu düzeydeki döngüye ait `break`/`continue` var mı?
+işlev kaçış_var(deyimler: &[PyDeyim], aranan: işlev(&PyDeyimTür) -> mantıksal) -> mantıksal {
+    deyimler.yinele().herhangi(|d| eşleştir &d.cins {
+        PyDeyimTür::Eğer(_, a, b) => kaçış_var(a, aranan) || kaçış_var(b, aranan),
+        t => aranan(t),
+    })
+}
+
+işlev kır_mı(t: &PyDeyimTür) -> mantıksal {
+    eşleşir_mi!(t, PyDeyimTür::Kır)
+}
+
+işlev kaçış_mı(t: &PyDeyimTür) -> mantıksal {
+    eşleşir_mi!(t, PyDeyimTür::Kır | PyDeyimTür::Sürdür)
+}
+
+işlev atananları_topla(deyimler: &[PyDeyim], atanan: &değişken Küme<Metin>, genel: &değişken Küme<Metin>) {
+    her d içinde deyimler {
+        eşleştir &d.cins {
+            PyDeyimTür::Ata(hedefler, _) => atanan.genişlet(hedefler.yinele().düzleştir().çoğaltarak()),
+            PyDeyimTür::Artır(ad, ..) => bırak(atanan.yerleştir(ad.çoğalt())),
+            PyDeyimTür::Eğer(_, a, b) => {
+                atananları_topla(a, atanan, genel);
+                atananları_topla(b, atanan, genel);
+            }
+            PyDeyimTür::Sürece(_, _, g) => atananları_topla(g, atanan, genel),
+            PyDeyimTür::Aralık(_, ad, _, g) => {
+                atanan.yerleştir(ad.çoğalt());
+                atananları_topla(g, atanan, genel);
+            }
+            PyDeyimTür::Genel(adlar) => genel.genişlet(adlar.yinele().çoğaltarak()),
+            _ => {}
+        }
+    }
+}
+
+işlev yazı_adı(t: Türler) -> Metin {
+    tanımla adlar = [(TAM, "int"), (ONDALIK, "float"), (YAZI, "str"), (MANTIK, "bool")];
+    tanımla var: Vektör<&metin> = adlar.yinele().süz(|(b, _)| t & b != 0).eşle(|(_, a)| *a).biriktir();
+    var.birleştir(" ya da ")
+}
+
+/// Sayısal işlemin sonucu: `bool` tamsayıya döner, `float` baskındır.
+işlev sayısal_sonuç(a: Türler, b: Türler) -> Türler {
+    tanımla değişken t = 0;
+    eğer a & TAMSI != 0 && b & TAMSI != 0 {
+        t |= TAM;
+    }
+    eğer (a & ONDALIK != 0 && b & SAYI != 0) || (b & ONDALIK != 0 && a & SAYI != 0) {
+        t |= ONDALIK;
+    }
+    t
+}
+
+uygula<'a> Çevirmen<'a> {
+    işlev kur(ağaç: &'a [PyDeyim]) -> S<Kendi> {
+        tanımla değişken işlevler = Sözlük::yeni();
+        tanımla (değişken genel_adlar, değişken bildirilen) = (Küme::yeni(), Küme::yeni());
+        atananları_topla(ağaç, &değişken genel_adlar, &değişken bildirilen);
+        her d içinde ağaç {
+            tanımla PyDeyimTür::Tanım(ad, parametreler, gövde) = &d.cins değilse { devam };
+            tanımla (değişken yereller, değişken genel) = (Küme::yeni(), Küme::yeni());
+            atananları_topla(gövde, &değişken yereller, &değişken genel);
+            eğer tanımla Var(p) = parametreler.yinele().bul(|p| genel.içerir(*p)) {
+                döndür Hata(Arıza::konumlu(d.satır, 0, biçimle!("`{p}` hem parametre hem global")));
+            }
+            genel_adlar.genişlet(yereller.intersection(&genel).çoğaltarak());
+            yereller.yalnız_tut(|y| !genel.içerir(y));
+            yereller.genişlet(parametreler.yinele().çoğaltarak());
+            eğer işlevler.yerleştir(ad.çoğalt(), İşlevBilgisi { parametreler, gövde, yereller }).var_mı() {
+                döndür Hata(Arıza::konumlu(d.satır, 0, biçimle!("`{ad}` işlevi iki kez tanımlanmış")));
+            }
+        }
+        Tamam(Çevirmen {
+            işlevler,
+            genel_adlar,
+            döngü_başı: Sözlük::yeni(),
+            parametre_türü: Sözlük::yeni(),
+            dönüş_türü: Sözlük::yeni(),
+            genel_türü: Sözlük::yeni(),
+            işlevde_atanan: Sözlük::yeni(),
+            boş_dönen: Küme::yeni(),
+            değişti: yanlış,
+            bitim: yanlış,
+            slotlar: Sözlük::yeni(),
+            slot_sayısı: 0,
+            sabitler: Vektör::yeni(),
+            çıkan_işlevler: Vektör::yeni(),
+            sıradakiler: Vektör::yeni(),
+            tanımlananlar: Küme::yeni(),
+            çağrılar: Sözlük::yeni(),
+            kökten: Vektör::yeni(),
+            çıktı: Vektör::yeni(),
+            fonk: Yok,
+            çevre: Yok,
+            döngüler: Vektör::yeni(),
+            geçici: 0,
+            satır: 0,
+        })
+    }
+
+    işlev geçiş(&değişken kendi, ağaç: &'a [PyDeyim]) -> S<()> {
+        kendi.değişti = yanlış;
+        kendi.slotlar.temizle();
+        kendi.slot_sayısı = 0;
+        kendi.sabitler.temizle();
+        kendi.çıkan_işlevler.temizle();
+        kendi.tanımlananlar.temizle();
+        kendi.çağrılar.temizle();
+        kendi.kökten.temizle();
+        kendi.çıktı.temizle();
+        kendi.fonk = Yok;
+        kendi.çevre = Var(Sözlük::yeni());
+        kendi.blok(ağaç)?;
+        tanımla kök_adı = standart::mem::al_ilk(&değişken kendi.çıktı);
+        tanımla değişken n = 0;
+        sürece tanımla Var(ad) = kendi.sıradakiler.al(n).çoğaltarak() {
+            n += 1;
+            kendi.işlevi_çevir(ad)?;
+        }
+        kendi.sıradakiler.temizle();
+        kendi.özyinelemeyi_ara()?;
+        kendi.tanım_sırasına_bak()?;
+        kendi.çıktı = kök_adı;
+        Tamam(())
+    }
+
+    işlev işlevi_çevir(&değişken kendi, ad: Metin) -> S<()> {
+        tanımla gövde = kendi.işlevler[&ad].gövde;
+        tanımla değişken çevre = kendi.genel_türü.çoğalt();
+        her p içinde kendi.işlevler[&ad].parametreler {
+            tanımla anahtar = biçimle!("{ad}:{p}");
+            çevre.yerleştir(anahtar.çoğalt(), kendi.parametre_türü.al(&anahtar).kopyalayarak().aç_yoksa(0));
+        }
+        kendi.çevre = Var(çevre);
+        kendi.fonk = Var(ad.çoğalt());
+        kendi.blok(gövde)?;
+        eğer kendi.çevre.var_mı() && kendi.boş_dönen.yerleştir(ad.çoğalt()) {
+            kendi.değişti = doğru;
+        }
+        tanımla slot = kendi.slot(biçimle!("{ad}()"));
+        tanımla gövde = standart::mem::al_ilk(&değişken kendi.çıktı);
+        kendi.çıkan_işlevler.ekle(İşlev { slot, gövde });
+        Tamam(())
+    }
+
+    /// Yereller sabit slotlarda durduğu için bir işlev kendini (dolaylı da olsa) çağıramaz.
+    işlev özyinelemeyi_ara(&kendi) -> S<()> {
+        her baş içinde kendi.çağrılar.anahtarlar() {
+            tanımla (değişken yığın, değişken görülen) = (vektör![baş], Küme::yeni());
+            sürece tanımla Var(ad) = yığın.çıkar() {
+                her ardıl içinde kendi.çağrılar.al(ad).tüketerek_yinele().düzleştir() {
+                    eğer ardıl == baş {
+                        tanımla ileti = biçimle!("`{baş}` kendini çağırıyor; özyineleme desteklenmiyor (döngüyle yaz)");
+                        döndür Hata(Arıza::konumlu(kendi.işlevler[baş].gövde[0].satır, 0, ileti));
+                    }
+                    eğer görülen.yerleştir(ardıl) {
+                        yığın.ekle(ardıl);
+                    }
+                }
+            }
+        }
+        Tamam(())
+    }
+
+    /// Genel düzeyde çağrılan işlevin dolaylı olarak çağırdıkları da o satırdan önce tanımlanmış olmalı.
+    işlev tanım_sırasına_bak(&kendi) -> S<()> {
+        her (satır, kök, tanımlı) içinde &kendi.kökten {
+            tanımla (değişken yığın, değişken görülen) = (vektör![kök], Küme::yeni());
+            sürece tanımla Var(ad) = yığın.çıkar() {
+                eğer !tanımlı.içerir(ad) {
+                    tanımla ileti = biçimle!("`{kök}` burada çağrılıyor ama kullandığı `{ad}` daha sonra tanımlanıyor");
+                    döndür Hata(Arıza::konumlu(*satır, 0, ileti));
+                }
+                eğer görülen.yerleştir(ad) {
+                    yığın.genişlet(kendi.çağrılar.al(ad).tüketerek_yinele().düzleştir());
+                }
+            }
+        }
+        Tamam(())
+    }
+
+    /// Metin sabitleri 2'den başlayan veri satırlarına, kalan slotlar onların arkasına yerleşir.
+    işlev bitir(kendi, ağaç: &[PyDeyim]) -> Program {
+        tanımla değişken slotlar = vektör![0d64; kendi.slot_sayısı];
+        tanımla sabit_slotları: Küme<dboy> = kendi.sabitler.yinele().eşle(|(s, _)| *s).biriktir();
+        tanımla sıra = kendi.sabitler.yinele().eşle(|(s, _)| *s);
+        tanımla kalan = (0..kendi.slot_sayısı).süz(|s| !sabit_slotları.içerir(s));
+        her (no, slot) içinde sıra.zincirle(kalan).numarala() {
+            slotlar[slot] = no olarak d64 + 2;
+        }
+        tanımla uyarılar = ağaç
+            .yinele()
+            .süz_eşle(|d| eşleştir &d.cins {
+                PyDeyimTür::Tanım(ad, ..) eğer !kendi.slotlar.anahtar_içerir(&biçimle!("{ad}()")) => {
+                    Var(biçimle!("satır {}: `{ad}` hiç çağrılmıyor, çevrilmedi", d.satır))
+                }
+                _ => Yok,
+            })
+            .biriktir();
+        Program { slotlar, veri: kendi.sabitler, işlevler: kendi.çıkan_işlevler, gövde: kendi.çıktı, uyarılar }
+    }
+
+    // ---------- yardımcılar ----------
+
+    işlev arıza<T>(&kendi, ileti: uygula HedefeDönüşür<Metin>) -> S<T> {
+        Hata(Arıza::konumlu(kendi.satır, 0, ileti))
+    }
+
+    /// Tür hatası: türler henüz oturmamışken anlamlı değildir, yalnız son geçişte bildirilir.
+    işlev tür_hatası(&kendi, ileti: uygula HedefeDönüşür<Metin>) -> S<()> {
+        eğer kendi.bitim { kendi.arıza(ileti) } değilse { Tamam(()) }
+    }
+
+    işlev slot(&değişken kendi, anahtar: Metin) -> dboy {
+        *kendi.slotlar.girdi(anahtar).yoksa_üret(|| {
+            kendi.slot_sayısı += 1;
+            kendi.slot_sayısı - 1
+        })
+    }
+
+    işlev yerel_anahtar(&kendi, ad: &metin) -> Metin {
+        biçimle!("{}:{ad}", kendi.fonk.as_deref().aç_yoksa(""))
+    }
+
+    işlev geçici(&değişken kendi) -> dboy {
+        kendi.geçici += 1;
+        kendi.slot(kendi.yerel_anahtar(&biçimle!("#{}", kendi.geçici)))
+    }
+
+    işlev döngü_slotu(&değişken kendi, no: dboy, ad: &metin) -> dboy {
+        kendi.slot(kendi.yerel_anahtar(&biçimle!("@{no}{ad}")))
+    }
+
+    işlev değişmez_koy(&değişken kendi, yazı: &metin) -> S<İşlenen> {
+        tanımla bayt_dizisi = eşleştir harf_tablosu::metni_kodla(yazı) {
+            Tamam(b) => b,
+            Hata(k) => döndür kendi.arıza(biçimle!("`{k}` karakteri ISO-8859-9 tablosunda yok")),
+        };
+        eğer tanımla Var((slot, _)) = kendi.sabitler.yinele().bul(|(_, b)| *b == bayt_dizisi) {
+            döndür Tamam(İşlenen::Slot(*slot));
+        }
+        kendi.slot_sayısı += 1;
+        kendi.sabitler.ekle((kendi.slot_sayısı - 1, bayt_dizisi));
+        Tamam(İşlenen::Slot(kendi.slot_sayısı - 1))
+    }
+
+    işlev koy(&değişken kendi, eylem: Eylem) {
+        kendi.çıktı.ekle(Deyim { satır: kendi.satır, eylem });
+    }
+
+    işlev ikili(&değişken kendi, cins: İkiliTür, hedef: dboy, a: İşlenen, b: İşlenen) {
+        kendi.koy(Eylem::İkili(cins, Hedef::Slot(hedef), a, b));
+    }
+
+    işlev kopyala(&değişken kendi, hedef: dboy, kaynak: İşlenen) {
+        eğer kaynak != İşlenen::Slot(hedef) {
+            kendi.koy(Eylem::Tekli(TekliTür::Aktar, Hedef::Slot(hedef), kaynak));
+        }
+    }
+
+    /// Verilen işin ürettiği deyimleri ayrı bir blok olarak toplar.
+    işlev blokta<T>(&değişken kendi, iş: uygula TekSeferlikİşlevÖzelliği(&değişken Kendi) -> S<T>) -> S<(Vektör<Deyim>, T)> {
+        tanımla dış = standart::mem::al_ilk(&değişken kendi.çıktı);
+        tanımla sonuç = iş(kendi);
+        tanımla iç = standart::mem::değiştir(&değişken kendi.çıktı, dış);
+        Tamam((iç, sonuç?))
+    }
+
+    işlev değişken_anahtarı(&kendi, ad: &metin) -> Metin {
+        eşleştir &kendi.fonk {
+            Var(f) eğer kendi.işlevler[f].yereller.içerir(ad) => biçimle!("{f}:{ad}"),
+            _ => ad.metne(),
+        }
+    }
+
+    /// Kalıcı bir tür kaydını genişletir; büyüdüyse bir geçiş daha gerekir.
+    işlev büyüt(tablo: &değişken Ortam, değişti: &değişken mantıksal, anahtar: &metin, t: Türler) {
+        tanımla eski = tablo.girdi(anahtar.metne()).yoksa_yerleştir(0);
+        eğer *eski | t != *eski {
+            *eski |= t;
+            *değişti = doğru;
+        }
+    }
+
+    işlev atanacak_slot(&değişken kendi, ad: &metin) -> S<dboy> {
+        eğer kendi.işlevler.anahtar_içerir(ad) {
+            döndür kendi.arıza(biçimle!("`{ad}` hem işlev hem değişken adı olarak kullanılıyor"));
+        }
+        tanımla anahtar = kendi.değişken_anahtarı(ad);
+        Tamam(kendi.slot(anahtar))
+    }
+
+    işlev atandı(&değişken kendi, ad: &metin, t: Türler) {
+        tanımla anahtar = kendi.değişken_anahtarı(ad);
+        eğer !anahtar.içerir(':') {
+            Kendi::büyüt(&değişken kendi.genel_türü, &değişken kendi.değişti, &anahtar, t);
+            eğer kendi.fonk.var_mı() {
+                Kendi::büyüt(&değişken kendi.işlevde_atanan, &değişken kendi.değişti, &anahtar, t);
+            }
+        }
+        eğer tanımla Var(o) = &değişken kendi.çevre {
+            o.yerleştir(anahtar, t);
+        }
+    }
+
+    // ---------- deyimler ----------
+
+    işlev blok(&değişken kendi, deyimler: &'a [PyDeyim]) -> S<()> {
+        her (n, d) içinde deyimler.yinele().numarala() {
+            eğer kendi.çevre.yok_mu() {
+                kır;
+            }
+            kendi.deyim(d)?;
+            tanımla kalan = &deyimler[n + 1..];
+            eğer !kalan.boş_mu() && kendi.çevre.var_mı() && kaçış_var(standart::slice::from_ref(d), kaçış_mı) {
+                // Kalan deyimler yalnız `break`/`continue` çalışmadıysa işler.
+                tanımla no = kendi.döngüler.son().map_or(0, |d| d.no);
+                tanımla geç = kendi.döngü_slotu(no, "atla");
+                tanımla t = kendi.geçici();
+                kendi.ikili(İkiliTür::Eş, t, İşlenen::Slot(geç), İşlenen::Tam(0));
+                tanımla (iç, ()) = kendi.blokta(|s| s.blok(kalan))?;
+                kendi.koy(Eylem::Eğer(İşlenen::Slot(t), iç, Vektör::yeni()));
+                kır;
+            }
+        }
+        Tamam(())
+    }
+
+    işlev deyim(&değişken kendi, d: &'a PyDeyim) -> S<()> {
+        kendi.satır = d.satır;
+        kendi.geçici = 0;
+        eşleştir &d.cins {
+            PyDeyimTür::Geç | PyDeyimTür::Genel(_) => {}
+            PyDeyimTür::İfade(i) => eşleştir &i.cins {
+                // Belge metni ya da tek başına duran sabit.
+                İfadeTür::Yazı(_) | İfadeTür::Tam(_) | İfadeTür::Ondalık(_) | İfadeTür::Mantık(_) => {}
+                İfadeTür::Çağrı(ad, sıralı, adlı) eğer kendi.işlevler.anahtar_içerir(ad) => {
+                    kendi.işlevi_çağır(ad, sıralı, adlı)?;
+                }
+                İfadeTür::Çağrı(ad, sıralı, adlı) eğer ad == "print" => {
+                    kendi.yerleşik_mi(ad)?;
+                    kendi.bastır(sıralı, adlı)?;
+                }
+                _ => bırak(kendi.ifade(i, Yok)?),
+            },
+            PyDeyimTür::Ata(hedefler, değer_dizisi) => kendi.ata(hedefler, değer_dizisi)?,
+            PyDeyimTür::Artır(ad, işlem, değer) => {
+                tanımla sol = İfade { satır: d.satır, cins: İfadeTür::Ad(ad.çoğalt()) };
+                tanımla slot = kendi.atanacak_slot(ad)?;
+                tanımla (i, t) = kendi.aritmetik(*işlem, &sol, değer, Var(slot))?;
+                kendi.kopyala(slot, i);
+                kendi.atandı(ad, t);
+            }
+            PyDeyimTür::Eğer(koşul_ifadesi, doğruysa, yanlışsa) => {
+                tanımla (k, _) = kendi.ifade(koşul_ifadesi, Yok)?;
+                tanımla önce = kendi.çevre.çoğalt();
+                tanımla (a, ()) = kendi.blokta(|s| s.blok(doğruysa))?;
+                tanımla doğru_sonu = standart::mem::değiştir(&değişken kendi.çevre, önce);
+                tanımla (b, ()) = kendi.blokta(|s| s.blok(yanlışsa))?;
+                kat(&değişken kendi.çevre, doğru_sonu);
+                kendi.satır = d.satır;
+                kendi.koy(Eylem::Eğer(k, a, b));
+            }
+            PyDeyimTür::Sürece(no, koşul_ifadesi, gövde) => kendi.sürdür(*no, koşul_ifadesi, gövde)?,
+            PyDeyimTür::Aralık(no, ad, sınırlar, gövde) => {
+                kendi.yerleşik_mi("range")?;
+                kendi.aralık(*no, ad, sınırlar, gövde)?;
+            }
+            PyDeyimTür::Kır | PyDeyimTür::Sürdür => {
+                tanımla kopar = kır_mı(&d.cins);
+                tanımla akış = kendi.çevre.al_ilk();
+                tanımla Var(döngü_durumu) = kendi.döngüler.last_mut() değilse {
+                    döndür kendi.arıza("`break` ve `continue` yalnız döngü içinde olabilir");
+                };
+                kat(eğer kopar { &değişken döngü_durumu.kırılan } değilse { &değişken döngü_durumu.sürdürülen }, akış);
+                tanımla no = döngü_durumu.no;
+                tanımla geç = kendi.döngü_slotu(no, "atla");
+                kendi.kopyala(geç, İşlenen::Tam(eğer kopar { 2 } değilse { 1 }));
+            }
+            PyDeyimTür::Tanım(ad, ..) => {
+                eğer kendi.fonk.var_mı() || !kendi.işlevler.al(ad).is_some_and(|f| kendi.gövdesi_mi(f, d)) {
+                    döndür kendi.arıza("işlevler yalnız en dışta tanımlanabilir");
+                }
+                kendi.tanımlananlar.yerleştir(ad.çoğalt());
+            }
+            PyDeyimTür::Döndür(değer) => {
+                tanımla Var(f) = kendi.fonk.çoğalt() değilse { döndür kendi.arıza("`return` yalnız işlev içinde olabilir") };
+                tanımla değer = eşleştir değer {
+                    Var(i) => {
+                        tanımla (i, t) = kendi.ifade(i, Yok)?;
+                        Kendi::büyüt(&değişken kendi.dönüş_türü, &değişken kendi.değişti, &f, t);
+                        Var(i)
+                    }
+                    Yok => {
+                        kendi.değişti |= kendi.boş_dönen.yerleştir(f.çoğalt());
+                        Yok
+                    }
+                };
+                tanımla slot = kendi.slot(biçimle!("{f}()"));
+                kendi.koy(Eylem::Döndür(slot, değer));
+                kendi.çevre = Yok;
+            }
+        }
+        Tamam(())
+    }
+
+    /// Aynı adlı iç içe bir tanımı en dıştakinden ayırır.
+    işlev gövdesi_mi(&kendi, f: &İşlevBilgisi, d: &PyDeyim) -> mantıksal {
+        eşleşir_mi!(&d.cins, PyDeyimTür::Tanım(_, _, g) eğer standart::ptr::eq(f.gövde, g.as_slice()))
+    }
+
+    işlev ata(&değişken kendi, hedefler: &[Vektör<Metin>], değer_dizisi: &[İfade]) -> S<()> {
+        eğer tanımla ([hedef], [değer]) = (hedefler, değer_dizisi) {
+            tanımla slot = kendi.atanacak_slot(&hedef[0])?;
+            tanımla (i, t) = kendi.ifade(değer, Var(slot))?;
+            kendi.kopyala(slot, i);
+            kendi.atandı(&hedef[0], t);
+            döndür Tamam(());
+        }
+        tanımla değişken işlenenler = kendi.ifadeler(değer_dizisi)?;
+        eğer değer_dizisi.uzunluk() > 1 {
+            // `a, b = b, a`: bütün değerler atamalardan önce okunmuş olmalı.
+            her (i, _) içinde &değişken işlenenler {
+                *i = kendi.geçiciye(i.çoğalt());
+            }
+        }
+        her hedef içinde hedefler {
+            her (ad, (i, t)) içinde hedef.yinele().fermuarla(&işlenenler) {
+                tanımla slot = kendi.atanacak_slot(ad)?;
+                kendi.kopyala(slot, i.çoğalt());
+                kendi.atandı(ad, *t);
+            }
+        }
+        Tamam(())
+    }
+
+    işlev sürdür(&değişken kendi, no: dboy, koşul_ifadesi: &'a İfade, gövde: &'a [PyDeyim]) -> S<()> {
+        tanımla hep_doğru = eşleştir &koşul_ifadesi.cins {
+            İfadeTür::Mantık(b) => *b,
+            İfadeTür::Tam(n) => *n != 0,
+            _ => yanlış,
+        };
+        tanımla yalın = hep_doğru || eşleşir_mi!(koşul_ifadesi.cins, İfadeTür::Ad(_));
+        eğer yalın && !kaçış_var(gövde, kır_mı) {
+            tanımla (k, _) = kendi.ifade(koşul_ifadesi, Yok)?;
+            döndür kendi.çevrim(no, k, hep_doğru, gövde, |s| s.ifade(koşul_ifadesi, Yok).eşle(bırak));
+        }
+        tanımla sürer = kendi.döngü_slotu(no, "sürer");
+        tanımla (k, _) = kendi.ifade(koşul_ifadesi, Var(sürer))?;
+        kendi.kopyala(sürer, k);
+        kendi.çevrim(no, İşlenen::Slot(sürer), hep_doğru, gövde, |s| {
+            // Koşul sabitse slot zaten doğrudur; yalnız `break` değiştirir.
+            eğer !hep_doğru {
+                tanımla (k, _) = s.ifade(koşul_ifadesi, Var(sürer))?;
+                s.kopyala(sürer, k);
+            }
+            Tamam(())
+        })
+    }
+
+    işlev aralık(&değişken kendi, no: dboy, ad: &'a metin, sınırlar: &'a [İfade], gövde: &'a [PyDeyim]) -> S<()> {
+        tanımla değer_dizisi = kendi.ifadeler(sınırlar)?;
+        her (_, t) içinde &değer_dizisi {
+            eğer t & !TAMSI != 0 {
+                kendi.tür_hatası(biçimle!("`range` tamsayı ister, gelen: {}", yazı_adı(*t)))?;
+            }
+        }
+        tanımla i = |n: dboy| değer_dizisi[n].0.çoğalt();
+        tanımla (baş, bitiş, adım) = eşleştir değer_dizisi.uzunluk() {
+            1 => (İşlenen::Tam(0), i(0), İşlenen::Tam(1)),
+            2 => (i(0), i(1), İşlenen::Tam(1)),
+            _ => (i(0), i(1), i(2)),
+        };
+        eğer adım == İşlenen::Tam(0) {
+            döndür kendi.arıza("`range` adımı 0 olamaz");
+        }
+        tanımla [sayaç, bitiş_slotu, adım_slotu, sürer] =
+            ["sayaç", "bitiş", "adım", "sürer"].eşle(|a| kendi.döngü_slotu(no, a));
+        // Gövde bu değişkenleri değiştirse bile Python sınırları bir kez okur.
+        tanımla değişken sakla = |i: İşlenen, slot: dboy| eşleştir i {
+            İşlenen::Slot(_) => {
+                kendi.kopyala(slot, i);
+                İşlenen::Slot(slot)
+            }
+            i => i,
+        };
+        tanımla bitiş = sakla(bitiş, bitiş_slotu);
+        tanımla adım = sakla(adım, adım_slotu);
+        kendi.kopyala(sayaç, baş);
+        eğer tanımla İşlenen::Slot(_) = adım {
+            // Adım 0 ise Python hata verir; burada da "sıfıra bölme" ile durulur.
+            tanımla t = kendi.geçici();
+            kendi.ikili(İkiliTür::Kalan, t, İşlenen::Tam(1), adım.çoğalt());
+        }
+        tanımla adım_yönü = adım.çoğalt();
+        tanımla yokla = taşı |s: &değişken Kendi| {
+            tanımla (sayaç, bitiş) = (İşlenen::Slot(sayaç), bitiş.çoğalt());
+            eşleştir adım_yönü {
+                İşlenen::Tam(n) eğer n > 0 => s.ikili(İkiliTür::Küçük, sürer, sayaç, bitiş),
+                İşlenen::Tam(_) => s.ikili(İkiliTür::Büyük, sürer, sayaç, bitiş),
+                _ => {
+                    tanımla t = s.geçici();
+                    s.ikili(İkiliTür::Büyük, t, adım_yönü.çoğalt(), İşlenen::Tam(0));
+                    tanımla dal = |cins| {
+                        tanımla eylem = Eylem::İkili(cins, Hedef::Slot(sürer), sayaç.çoğalt(), bitiş.çoğalt());
+                        vektör![Deyim { satır: s.satır, eylem }]
+                    };
+                    tanımla (a, b) = (dal(İkiliTür::Küçük), dal(İkiliTür::Büyük));
+                    s.koy(Eylem::Eğer(İşlenen::Slot(t), a, b));
+                }
+            }
+        };
+        yokla(kendi);
+        tanımla hedef = kendi.atanacak_slot(ad)?;
+        tanımla (öncesi, ()) = kendi.blokta(|s| {
+            s.kopyala(hedef, İşlenen::Slot(sayaç));
+            Tamam(())
+        })?;
+        kendi.döngü_gövdesi(no, İşlenen::Slot(sürer), yanlış, öncesi, Var(ad), gövde, |s| {
+            s.ikili(İkiliTür::Artı, sayaç, İşlenen::Slot(sayaç), adım);
+            yokla(s);
+            Tamam(())
+        })
+    }
+
+    işlev çevrim(
+        &değişken kendi,
+        no: dboy,
+        koşul_işleneni: İşlenen,
+        hep_doğru: mantıksal,
+        gövde: &'a [PyDeyim],
+        yenile: uygula TekSeferlikİşlevÖzelliği(&değişken Kendi) -> S<()>,
+    ) -> S<()> {
+        kendi.döngü_gövdesi(no, koşul_işleneni, hep_doğru, Vektör::yeni(), Yok, gövde, yenile)
+    }
+
+    /// `yenile`, her turun sonunda koşulu yeniden hesaplayan kodu üretir.
+    #[izin_ver(clippy::too_many_arguments)]
+    işlev döngü_gövdesi(
+        &değişken kendi,
+        no: dboy,
+        koşul_işleneni: İşlenen,
+        hep_doğru: mantıksal,
+        öncesi: Vektör<Deyim>,
+        sayılan: Seçenek<&metin>,
+        gövde: &'a [PyDeyim],
+        yenile: uygula TekSeferlikİşlevÖzelliği(&değişken Kendi) -> S<()>,
+    ) -> S<()> {
+        tanımla satır = kendi.satır;
+        tanımla kırılır = kaçış_var(gövde, kır_mı);
+        tanımla geç = kaçış_var(gövde, kaçış_mı).then(|| kendi.döngü_slotu(no, "atla"));
+        tanımla değişken çıkış = eğer hep_doğru { Yok } değilse { kendi.çevre.çoğalt() };
+        kat(&değişken kendi.çevre, kendi.döngü_başı.al(&no).çoğaltarak());
+        kendi.döngüler.ekle(DöngüDurumu { no, kırılan: Yok, sürdürülen: Yok });
+
+        tanımla (iç, ()) = kendi.blokta(|s| {
+            s.çıktı = öncesi;
+            eğer tanımla Var(geç) = geç {
+                s.kopyala(geç, İşlenen::Tam(0));
+            }
+            eğer tanımla Var(ad) = sayılan {
+                s.atandı(ad, TAM);
+            }
+            s.blok(gövde)?;
+            s.satır = satır;
+            s.geçici = 0;
+            tanımla durum = s.döngüler.çıkar().aç_mesajla("döngü yukarıda eklendi");
+            kat(&değişken s.çevre, durum.sürdürülen);
+            tanımla (yenileme, ()) = s.blokta(|s| eğer s.çevre.var_mı() { yenile(s) } değilse { Tamam(()) })?;
+            eşleştir geç {
+                Var(geç) eğer kırılır => {
+                    tanımla t = s.geçici();
+                    s.ikili(İkiliTür::Eş, t, İşlenen::Slot(geç), İşlenen::Tam(2));
+                    tanımla İşlenen::Slot(sürer) = koşul_işleneni değilse {
+                        ulaşılmaz!("`break` içeren döngünün koşulu her zaman slottadır")
+                    };
+                    tanımla bitir = Eylem::Tekli(TekliTür::Aktar, Hedef::Slot(sürer), İşlenen::Tam(0));
+                    s.koy(Eylem::Eğer(İşlenen::Slot(t), vektör![Deyim { satır, eylem: bitir }], yenileme));
+                }
+                _ => s.çıktı.genişlet(yenileme),
+            }
+            eğer tanımla Var(sonu) = &s.çevre {
+                tanımla baş = s.döngü_başı.girdi(no).yoksa_varsayılan();
+                her (ad, t) içinde sonu {
+                    Kendi::büyüt(baş, &değişken s.değişti, ad, *t);
+                }
+            }
+            eğer !hep_doğru {
+                kat(&değişken çıkış, s.çevre.al_ilk());
+            }
+            kat(&değişken çıkış, durum.kırılan);
+            Tamam(())
+        })?;
+        kendi.çevre = çıkış;
+        kendi.koy(Eylem::Sürece(koşul_işleneni, iç));
+        Tamam(())
+    }
+
+    işlev bastır(&değişken kendi, sıralı: &[İfade], adlı: &[(Metin, İfade)]) -> S<()> {
+        her (ad, i) içinde adlı {
+            eşleştir ad.metin_olarak() {
+                "sep" | "end" => {
+                    tanımla (_, t) = kendi.türü(i)?;
+                    eğer t & !YAZI != 0 {
+                        kendi.tür_hatası("`print` için `sep` ve `end` metin olmalı")?;
+                    }
+                }
+                // Çıktı zaten okumadan önce ve program sonunda boşaltılır.
+                "flush" eğer eşleşir_mi!(i.cins, İfadeTür::Mantık(_)) => {}
+                "flush" => döndür kendi.arıza("`flush` yalnız `True` ya da `False` olabilir"),
+                _ => döndür kendi.arıza(biçimle!("`print` için `{ad}` argümanı desteklenmiyor")),
+            }
+        }
+        // f-string'in parçaları birleştirilmeden, sırayla yazılır.
+        tanımla değişken bölükler: Vektör<&İfade> = Vektör::yeni();
+        tanımla değişken öbekler = Vektör::yeni();
+        her i içinde sıralı {
+            tanımla baş = bölükler.uzunluk();
+            eşleştir &i.cins {
+                İfadeTür::Biçimli(iç) => bölükler.genişlet(iç),
+                _ => bölükler.ekle(i),
+            }
+            öbekler.ekle(baş..bölükler.uzunluk());
+        }
+        // Python gibi: önce bütün argümanlar, sonra yazıldıkları sırayla adlılar, her biri bir kez hesaplanır.
+        tanımla (değişken ara_yeri, değişken bitiş_yeri) = (Yok, Yok);
+        her (ad, i) içinde adlı {
+            eşleştir ad.metin_olarak() {
+                "sep" => ara_yeri = Var(bölükler.uzunluk()),
+                "end" => bitiş_yeri = Var(bölükler.uzunluk()),
+                _ => devam,
+            }
+            bölükler.ekle(i);
+        }
+        tanımla değişken işlenenler = Vektör::yeni();
+        her (n, i) içinde bölükler.yinele().numarala() {
+            // Sabit metin aşağıda komşularıyla birleşir.
+            eğer eşleşir_mi!(i.cins, İfadeTür::Yazı(_)) {
+                işlenenler.ekle(Yok);
+                devam;
+            }
+            tanımla (i, t) = kendi.ifade(i, Yok)?;
+            tanımla değişken i = kendi.yazılır(i, t)?;
+            eğer bölükler[n + 1..].yinele().herhangi(|s| kendi.çağrı_var(s)) {
+                i = kendi.geçiciye(i);
+            }
+            işlenenler.ekle(Var(i));
+        }
+        // Yan yana sabitler tek veri satırı olur.
+        tanımla değişken sade: Vektör<Sonuç<İşlenen, Metin>> = Vektör::yeni();
+        tanımla değişken kat_sırası = |parça: Sonuç<İşlenen, &metin>| eşleştir (sade.last_mut(), parça) {
+            (Var(Hata(önceki)), Hata(y)) => önceki.metin_ekle(y),
+            (_, p) => sade.ekle(p.hatayı_eşle(metin::metne)),
+        };
+        tanımla değeri = |n: dboy| eşleştir (&işlenenler[n], &bölükler[n].cins) {
+            (Var(i), _) => Tamam(i.çoğalt()),
+            (Yok, İfadeTür::Yazı(y)) => Hata(y.metin_olarak()),
+            (Yok, _) => ulaşılmaz!("yalnız sabit metnin işleneni yoktur"),
+        };
+        her (n, öbek) içinde öbekler.tüketerek_yinele().numarala() {
+            eğer n > 0 {
+                kat_sırası(ara_yeri.map_or(Hata(" "), değeri));
+            }
+            öbek.her_biri(|n| kat_sırası(değeri(n)));
+        }
+        kat_sırası(bitiş_yeri.map_or(Hata("\n"), değeri));
+        tanımla değişken satır_sonu = yanlış;
+        eğer tanımla Var(Hata(y)) = sade.last_mut() {
+            eğer y.ile_biter('\n') {
+                y.çıkar();
+                satır_sonu = doğru;
+            }
+        }
+        sade.yalnız_tut(|p| !eşleşir_mi!(p, Hata(y) eğer y.boş_mu()));
+        tanımla sonuncu = eğer satır_sonu { Var(sade.çıkar().aç_yoksa(Hata(Metin::yeni()))) } değilse { Yok };
+        her p içinde sade {
+            tanımla i = kendi.parça_işleneni(p)?;
+            kendi.koy(Eylem::Tekli(TekliTür::Aktar, Hedef::Stdout, i));
+        }
+        eğer tanımla Var(p) = sonuncu {
+            tanımla i = kendi.parça_işleneni(p)?;
+            kendi.koy(Eylem::Yazdır(i));
+        }
+        Tamam(())
+    }
+
+    işlev parça_işleneni(&değişken kendi, p: Sonuç<İşlenen, Metin>) -> S<İşlenen> {
+        eşleştir p {
+            Tamam(i) => Tamam(i),
+            Hata(y) => kendi.değişmez_koy(&y),
+        }
+    }
+
+    /// İfadenin yalnız türüne bakar, ürettiği kodu atar.
+    işlev türü(&değişken kendi, i: &İfade) -> S<((), Türler)> {
+        tanımla geçici = kendi.geçici;
+        tanımla (_, (_, t)) = kendi.blokta(|s| s.ifade(i, Yok))?;
+        kendi.geçici = geçici;
+        Tamam(((), t))
+    }
+
+    // ---------- ifadeler ----------
+
+    işlev çağrı_var(&kendi, i: &İfade) -> mantıksal {
+        eşleştir &i.cins {
+            İfadeTür::Tam(_) | İfadeTür::Ondalık(_) | İfadeTür::Yazı(_) | İfadeTür::Mantık(_) | İfadeTür::Ad(_) => yanlış,
+            İfadeTür::Tekli(_, a) => kendi.çağrı_var(a),
+            İfadeTür::İkili(_, a, b) => kendi.çağrı_var(a) || kendi.çağrı_var(b),
+            İfadeTür::Kıyas(a, k) => kendi.çağrı_var(a) || k.yinele().herhangi(|(_, b)| kendi.çağrı_var(b)),
+            İfadeTür::Ve(p) | İfadeTür::Veya(p) | İfadeTür::Biçimli(p) => p.yinele().herhangi(|i| kendi.çağrı_var(i)),
+            İfadeTür::Koşullu(a, b, c) => [a, b, c].yinele().herhangi(|i| kendi.çağrı_var(i)),
+            İfadeTür::Çağrı(ad, p, _) => kendi.işlevler.anahtar_içerir(ad) || p.yinele().herhangi(|i| kendi.çağrı_var(i)),
+        }
+    }
+
+    /// Değişken slotunu sonraki değişikliklerden korur; sabit sayılar olduğu gibi kalır.
+    işlev geçiciye(&değişken kendi, i: İşlenen) -> İşlenen {
+        tanımla sabit_slotu = |s| kendi.sabitler.yinele().herhangi(|(k, _)| *k == s);
+        eşleştir i {
+            İşlenen::Slot(s) eğer !sabit_slotu(s) => {
+                tanımla t = kendi.geçici();
+                kendi.kopyala(t, i);
+                İşlenen::Slot(t)
+            }
+            i => i,
+        }
+    }
+
+    /// Soldan sağa hesaplar; sonraki bir işlev çağrısının değiştirebileceği değerleri saklar.
+    işlev ifadeler(&değişken kendi, liste: &[İfade]) -> S<Vektör<(İşlenen, Türler)>> {
+        tanımla değişken sonuç = Vektör::yeni();
+        her (n, i) içinde liste.yinele().numarala() {
+            tanımla (değişken işlenen, t) = kendi.ifade(i, Yok)?;
+            eğer liste[n + 1..].yinele().herhangi(|s| kendi.çağrı_var(s)) {
+                işlenen = kendi.geçiciye(işlenen);
+            }
+            sonuç.ekle((işlenen, t));
+        }
+        Tamam(sonuç)
+    }
+
+    işlev çift(&değişken kendi, a: &İfade, b: &İfade) -> S<[(İşlenen, Türler); 2]> {
+        tanımla (değişken sol, st) = kendi.ifade(a, Yok)?;
+        eğer kendi.çağrı_var(b) {
+            sol = kendi.geçiciye(sol);
+        }
+        Tamam([(sol, st), kendi.ifade(b, Yok)?])
+    }
+
+    /// Sonucu bir slotta ya da sabit olarak verir. `hedef` yalnız bütün işlenenler okunduktan sonra yazılır.
+    işlev ifade(&değişken kendi, i: &İfade, hedef: Seçenek<dboy>) -> S<(İşlenen, Türler)> {
+        eşleştir &i.cins {
+            İfadeTür::Tam(n) => eşleştir t64::try_from(*n) {
+                Tamam(n) => Tamam((İşlenen::Tam(n), TAM)),
+                Hata(_) => kendi.arıza(biçimle!("`{n}` 64 bitlik tamsayıya sığmıyor")),
+            },
+            İfadeTür::Ondalık(n) => Tamam((İşlenen::Ondalık(*n), ONDALIK)),
+            İfadeTür::Yazı(y) => Tamam((kendi.değişmez_koy(y)?, YAZI)),
+            İfadeTür::Mantık(b) => Tamam((İşlenen::Tam(*b olarak t64), MANTIK)),
+            İfadeTür::Ad(ad) => {
+                eğer kendi.işlevler.anahtar_içerir(ad) {
+                    döndür kendi.arıza(biçimle!("`{ad}` işlevi değer olarak kullanılamaz"));
+                }
+                tanımla anahtar = kendi.değişken_anahtarı(ad);
+                tanımla t = kendi.çevre.referans_olarak().sonra(|o| o.al(&anahtar)).kopyalayarak().aç_yoksa(0);
+                eğer t == 0 {
+                    kendi.tür_hatası(biçimle!("`{ad}` değer atanmadan kullanılıyor"))?;
+                }
+                Tamam((İşlenen::Slot(kendi.slot(anahtar)), t))
+            }
+            İfadeTür::Tekli(Tek::Değil, a) => {
+                tanımla (a, t) = kendi.ifade(a, Yok)?;
+                Tamam((kendi.değili(a, t, hedef), MANTIK))
+            }
+            İfadeTür::Tekli(işlem, a) => {
+                tanımla (a, t) = kendi.ifade(a, Yok)?;
+                kendi.sayı_olmalı(t)?;
+                tanımla st = sayısal_sonuç(t, TAM);
+                eğer *işlem == Tek::Artı {
+                    döndür Tamam((a, st));
+                }
+                tanımla h = kendi.hedefe(hedef);
+                kendi.ikili(İkiliTür::Çarpı, h, a, İşlenen::Tam(-1));
+                Tamam((İşlenen::Slot(h), st))
+            }
+            İfadeTür::İkili(işlem, a, b) => kendi.aritmetik(*işlem, a, b, hedef),
+            İfadeTür::Kıyas(sol, kalanlar) => kendi.kıyas_zinciri(sol, kalanlar, hedef),
+            İfadeTür::Ve(p) => kendi.mantık_zinciri(p, doğru),
+            İfadeTür::Veya(p) => kendi.mantık_zinciri(p, yanlış),
+            İfadeTür::Koşullu(k, a, b) => {
+                tanımla (k, _) = kendi.ifade(k, Yok)?;
+                tanımla h = kendi.geçici();
+                tanımla değişken türler = 0;
+                tanımla değişken dallar = [a, b].tüketerek_yinele().eşle(|i| {
+                    tanımla (dal, t) = kendi.blokta(|s| {
+                        tanımla (i, t) = s.ifade(i, Yok)?;
+                        s.kopyala(h, i);
+                        Tamam(t)
+                    })?;
+                    türler |= t;
+                    Tamam(dal)
+                });
+                tanımla (a, b) = (dallar.sonraki().aç_mesajla("iki dal")?, dallar.sonraki().aç_mesajla("iki dal")?);
+                kendi.koy(Eylem::Eğer(k, a, b));
+                Tamam((İşlenen::Slot(h), türler))
+            }
+            İfadeTür::Biçimli(bölükler) => {
+                tanımla değişken değer_dizisi = Vektör::yeni();
+                her (n, p) içinde bölükler.yinele().numarala() {
+                    tanımla (i, t) = kendi.ifade(p, Yok)?;
+                    tanımla değişken y = kendi.yazılır(i, t)?;
+                    eğer bölükler[n + 1..].yinele().herhangi(|s| kendi.çağrı_var(s)) {
+                        y = kendi.geçiciye(y);
+                    }
+                    değer_dizisi.ekle((y, t));
+                }
+                tanımla değişken sıra = değer_dizisi.tüketerek_yinele();
+                tanımla (değişken toplam, t) = sıra.sonraki().aç_mesajla("en az bir parça var");
+                eğer sıra.uzunluk() == 0 && t & !(YAZI | MANTIK) != 0 {
+                    tanımla boş = kendi.değişmez_koy("")?;
+                    tanımla h = kendi.hedefe(hedef);
+                    kendi.ikili(İkiliTür::Yapıştır, h, boş, toplam);
+                    döndür Tamam((İşlenen::Slot(h), YAZI));
+                }
+                tanımla değişken h = Yok;
+                her (p, _) içinde sıra {
+                    tanımla h = *h.get_or_insert_with(|| kendi.geçici());
+                    kendi.ikili(İkiliTür::Yapıştır, h, toplam, p);
+                    toplam = İşlenen::Slot(h);
+                }
+                Tamam((toplam, YAZI))
+            }
+            İfadeTür::Çağrı(ad, sıralı, adlı) => {
+                kendi.yerleşik_mi(ad)?;
+                kendi.çağrı(ad, sıralı, adlı, hedef)
+            }
+        }
+    }
+
+    işlev hedefe(&değişken kendi, hedef: Seçenek<dboy>) -> dboy {
+        hedef.aç_yoksa_hesapla(|| kendi.geçici())
+    }
+
+    işlev sayı_olmalı(&kendi, t: Türler) -> S<()> {
+        eğer t & YAZI != 0 {
+            kendi.tür_hatası(biçimle!("sayı gerekiyor, gelen: {}", yazı_adı(t)))?;
+        }
+        Tamam(())
+    }
+
+    işlev değili(&değişken kendi, a: İşlenen, t: Türler, hedef: Seçenek<dboy>) -> İşlenen {
+        tanımla h = eğer t & YAZI == 0 { kendi.hedefe(hedef) } değilse { kendi.geçici() };
+        eğer t & YAZI == 0 {
+            kendi.ikili(İkiliTür::Eş, h, a, İşlenen::Tam(0));
+        } değilse {
+            kendi.seç(a, h, İşlenen::Tam(0), İşlenen::Tam(1));
+        }
+        İşlenen::Slot(h)
+    }
+
+    /// `h = doğruysa if k else yanlışsa`
+    işlev seç(&değişken kendi, k: İşlenen, h: dboy, doğruysa: İşlenen, yanlışsa: İşlenen) {
+        tanımla satır = kendi.satır;
+        tanımla dal = |i| vektör![Deyim { satır, eylem: Eylem::Tekli(TekliTür::Aktar, Hedef::Slot(h), i) }];
+        kendi.koy(Eylem::Eğer(k, dal(doğruysa), dal(yanlışsa)));
+    }
+
+    /// Yazdırılınca Python ile aynı görünen işlenen: `bool` ise "True"/"False" olur.
+    işlev yazılır(&değişken kendi, i: İşlenen, t: Türler) -> S<İşlenen> {
+        eğer t & MANTIK == 0 {
+            döndür Tamam(i);
+        }
+        eğer t != MANTIK {
+            kendi.tür_hatası(biçimle!("yazılacak değerin türü belirsiz: {}", yazı_adı(t)))?;
+        }
+        tanımla (olumlu, olumsuz) = (kendi.değişmez_koy("True")?, kendi.değişmez_koy("False")?);
+        eşleştir i {
+            İşlenen::Tam(n) => Tamam(eğer n != 0 { olumlu } değilse { olumsuz }),
+            i => {
+                tanımla h = kendi.geçici();
+                kendi.seç(i, h, olumlu, olumsuz);
+                Tamam(İşlenen::Slot(h))
+            }
+        }
+    }
+
+    işlev mantık_zinciri(&değişken kendi, bölükler: &[İfade], ve: mantıksal) -> S<(İşlenen, Türler)> {
+        tanımla h = kendi.geçici();
+        tanımla (i, değişken türler) = kendi.ifade(&bölükler[0], Yok)?;
+        kendi.kopyala(h, i);
+        // Ardışık IF: uzun zincir blokları iç içe sokmaz.
+        her p içinde &bölükler[1..] {
+            tanımla (dal, t) = kendi.blokta(|s| {
+                tanımla (i, t) = s.ifade(p, Yok)?;
+                s.kopyala(h, i);
+                Tamam(t)
+            })?;
+            türler |= t;
+            tanımla (a, b) = eğer ve { (dal, Vektör::yeni()) } değilse { (Vektör::yeni(), dal) };
+            kendi.koy(Eylem::Eğer(İşlenen::Slot(h), a, b));
+        }
+        Tamam((İşlenen::Slot(h), türler))
+    }
+
+    işlev kıyas_zinciri(&değişken kendi, sol: &İfade, kalanlar: &[(Kıyas, İfade)], hedef: Seçenek<dboy>) -> S<(İşlenen, Türler)> {
+        eğer tanımla [(kıyas, sağ)] = kalanlar {
+            tanımla [a, b] = kendi.çift(sol, sağ)?;
+            tanımla h = kendi.hedefe(hedef);
+            kendi.kıyasla(*kıyas, a, b, h)?;
+            döndür Tamam((İşlenen::Slot(h), MANTIK));
+        }
+        tanımla (değişken a, at) = kendi.ifade(sol, Yok)?;
+        eğer kalanlar.yinele().herhangi(|(_, b)| kendi.çağrı_var(b)) {
+            a = kendi.geçiciye(a);
+        }
+        tanımla h = kendi.geçici();
+        tanımla değişken önceki = (a, at);
+        her (n, (kıyas, sağ)) içinde kalanlar.yinele().numarala() {
+            tanımla (dal, b) = kendi.blokta(|s| {
+                tanımla (değişken b, bt) = s.ifade(sağ, Yok)?;
+                eğer kalanlar[n + 1..].yinele().herhangi(|(_, i)| s.çağrı_var(i)) {
+                    b = s.geçiciye(b);
+                }
+                s.kıyasla(*kıyas, önceki, (b.çoğalt(), bt), h)?;
+                Tamam((b, bt))
+            })?;
+            önceki = b;
+            eğer n == 0 {
+                kendi.çıktı.genişlet(dal);
+            } değilse {
+                kendi.koy(Eylem::Eğer(İşlenen::Slot(h), dal, Vektör::yeni()));
+            }
+        }
+        Tamam((İşlenen::Slot(h), MANTIK))
+    }
+
+    işlev kıyasla(&değişken kendi, kıyas: Kıyas, a: (İşlenen, Türler), b: (İşlenen, Türler), h: dboy) -> S<()> {
+        tanımla ((a, at), (b, bt)) = (a, b);
+        tanımla ikisi_de = |t: Türler| at & !t == 0 && bt & !t == 0;
+        tanımla (cins, tersi) = eşleştir kıyas {
+            Kıyas::Eşittir => (İkiliTür::Eş, yanlış),
+            Kıyas::Farklı => (İkiliTür::Eş, doğru),
+            Kıyas::Küçük => (İkiliTür::Küçük, yanlış),
+            Kıyas::Büyük => (İkiliTür::Büyük, yanlış),
+            Kıyas::KüçükEşit => (İkiliTür::Büyük, doğru),
+            Kıyas::BüyükEşit => (İkiliTür::Küçük, doğru),
+        };
+        eğer !ikisi_de(SAYI) && !ikisi_de(YAZI) {
+            eğer cins == İkiliTür::Eş && at & bt == 0 && !(at & SAYI != 0 && bt & SAYI != 0) {
+                // Python'da metin hiçbir sayıya eşit değildir.
+                kendi.kopyala(h, İşlenen::Tam(tersi olarak t64));
+                döndür Tamam(());
+            }
+            kendi.tür_hatası(biçimle!("bu türler karşılaştırılamıyor: {} ile {}", yazı_adı(at), yazı_adı(bt)))?;
+        }
+        eğer eşleşir_mi!(kıyas, Kıyas::KüçükEşit | Kıyas::BüyükEşit) && (at | bt) & ONDALIK != 0 {
+            // NaN hiçbir şeye eşit, küçük ya da büyük değildir; `<=` bu yüzden `>` işleminin tersi olamaz.
+            tanımla eş = kendi.geçici();
+            kendi.ikili(İkiliTür::Eş, eş, a.çoğalt(), b.çoğalt());
+            tanımla cins = eğer cins == İkiliTür::Büyük { İkiliTür::Küçük } değilse { İkiliTür::Büyük };
+            kendi.ikili(cins, h, a, b);
+            kendi.ikili(İkiliTür::Artı, h, İşlenen::Slot(h), İşlenen::Slot(eş));
+            döndür Tamam(());
+        }
+        kendi.ikili(cins, h, a, b);
+        eğer tersi {
+            kendi.ikili(İkiliTür::Eş, h, İşlenen::Slot(h), İşlenen::Tam(0));
+        }
+        Tamam(())
+    }
+
+    işlev aritmetik(&değişken kendi, işlem: Aritmetik, a: &İfade, b: &İfade, hedef: Seçenek<dboy>) -> S<(İşlenen, Türler)> {
+        tanımla [(ai, at), (bi, bt)] = kendi.çift(a, b)?;
+        eğer işlem == Aritmetik::Üs {
+            döndür kendi.kuvvet((ai, at), (bi, bt), b);
+        }
+        eğer at == 0 || bt == 0 {
+            döndür Tamam((ai, 0));
+        }
+        tanımla sayısal = at & YAZI == 0 && bt & YAZI == 0;
+        eğer !sayısal {
+            eşleştir işlem {
+                Aritmetik::Artı eğer at == YAZI && bt == YAZI => {
+                    tanımla h = kendi.hedefe(hedef);
+                    kendi.ikili(İkiliTür::Yapıştır, h, ai, bi);
+                    döndür Tamam((İşlenen::Slot(h), YAZI));
+                }
+                Aritmetik::Çarpı eğer at == YAZI && bt & !TAMSI == 0 => döndür kendi.dolan(ai, bi),
+                Aritmetik::Çarpı eğer bt == YAZI && at & !TAMSI == 0 => döndür kendi.dolan(bi, ai),
+                _ => {}
+            }
+            tanımla ileti = biçimle!("bu işlem bu türlerle desteklenmiyor: {} ile {}", yazı_adı(at), yazı_adı(bt));
+            kendi.tür_hatası(ileti)?;
+            döndür Tamam((ai, 0));
+        }
+        tanımla (cins, sonuç) = eşleştir işlem {
+            Aritmetik::Artı => (İkiliTür::Artı, sayısal_sonuç(at, bt)),
+            Aritmetik::Eksi => (İkiliTür::Eksi, sayısal_sonuç(at, bt)),
+            Aritmetik::Çarpı => (İkiliTür::Çarpı, sayısal_sonuç(at, bt)),
+            Aritmetik::Bölü => (İkiliTür::Bölü, ONDALIK),
+            Aritmetik::TamBölü => (İkiliTür::TamBölü, sayısal_sonuç(at, bt)),
+            Aritmetik::Kalan => (İkiliTür::Kalan, sayısal_sonuç(at, bt)),
+            Aritmetik::Üs => ulaşılmaz!("yukarıda işlendi"),
+        };
+        tanımla h = kendi.hedefe(hedef);
+        kendi.ikili(cins, h, ai, bi);
+        Tamam((İşlenen::Slot(h), sonuç))
+    }
+
+    /// `kez` kere dönen döngü; `kez` 0 ya da eksiyse hiç dönmez.
+    işlev kez(&değişken kendi, kez: İşlenen, gövde: Eylem) {
+        tanımla (sayaç, sürer) = (kendi.geçici(), kendi.geçici());
+        kendi.kopyala(sayaç, kez);
+        kendi.ikili(İkiliTür::Büyük, sürer, İşlenen::Slot(sayaç), İşlenen::Tam(0));
+        tanımla satır = kendi.satır;
+        tanımla azalt = Eylem::İkili(İkiliTür::Eksi, Hedef::Slot(sayaç), İşlenen::Slot(sayaç), İşlenen::Tam(1));
+        tanımla yokla = Eylem::İkili(İkiliTür::Büyük, Hedef::Slot(sürer), İşlenen::Slot(sayaç), İşlenen::Tam(0));
+        tanımla gövde = [gövde, azalt, yokla].eşle(|eylem| Deyim { satır, eylem }).içine();
+        kendi.koy(Eylem::Sürece(İşlenen::Slot(sürer), gövde));
+    }
+
+    işlev dolan(&değişken kendi, yazı: İşlenen, kez: İşlenen) -> S<(İşlenen, Türler)> {
+        tanımla h = kendi.geçici();
+        tanımla boş = kendi.değişmez_koy("")?;
+        kendi.kopyala(h, boş);
+        kendi.kez(kez, Eylem::İkili(İkiliTür::Yapıştır, Hedef::Slot(h), İşlenen::Slot(h), yazı));
+        Tamam((İşlenen::Slot(h), YAZI))
+    }
+
+    işlev kuvvet(&değişken kendi, a: (İşlenen, Türler), b: (İşlenen, Türler), üs_ifadesi: &İfade) -> S<(İşlenen, Türler)> {
+        tanımla ((a, at), (b, bt)) = (a, b);
+        kendi.sayı_olmalı(at | bt)?;
+        tanımla kare = üs_ifadesi.cins == İfadeTür::Tam(2);
+        eğer bt & ONDALIK != 0 || eşleşir_mi!(b, İşlenen::Tam(n) eğer n < 0) {
+            kendi.tür_hatası("`**` yalnız eksi olmayan tamsayı üslerle desteklenir")?;
+        }
+        eğer at & ONDALIK != 0 && !kare {
+            // Yinelenen çarpmanın yuvarlaması Python'un pow'undan farklı olabilir.
+            kendi.tür_hatası("ondalık sayının yalnız `** 2` üssü desteklenir")?;
+        }
+        tanımla h = kendi.geçici();
+        eğer kare {
+            kendi.ikili(İkiliTür::Çarpı, h, a.çoğalt(), a.çoğalt());
+            eğer at & ONDALIK != 0 {
+                // Python'da sonlu sayının karesi taşarsa program durur; `x * x` ise `inf` verir.
+                tanımla t = kendi.geçici();
+                kendi.ikili(İkiliTür::Büyük, t, İşlenen::Slot(h), İşlenen::Ondalık(k64::MAX));
+                tanımla (dal, ()) = kendi.blokta(|s| {
+                    s.ikili(İkiliTür::Çarpı, t, a, İşlenen::Tam(0));
+                    s.ikili(İkiliTür::Eş, t, İşlenen::Slot(t), İşlenen::Tam(0));
+                    s.dur(t);
+                    Tamam(())
+                })?;
+                kendi.koy(Eylem::Eğer(İşlenen::Slot(t), dal, Vektör::yeni()));
+            }
+            döndür Tamam((İşlenen::Slot(h), sayısal_sonuç(at, at)));
+        }
+        eğer tanımla İşlenen::Slot(_) = b {
+            // Eksi üs Python'da ondalık verir; yanlış sonuç yerine "sıfıra bölme" ile durulur.
+            tanımla t = kendi.geçici();
+            kendi.ikili(İkiliTür::Küçük, t, b.çoğalt(), İşlenen::Tam(0));
+            kendi.dur(t);
+        }
+        kendi.kopyala(h, İşlenen::Tam(1));
+        kendi.kez(b, Eylem::İkili(İkiliTür::Çarpı, Hedef::Slot(h), İşlenen::Slot(h), a));
+        Tamam((İşlenen::Slot(h), eğer at == 0 { 0 } değilse { TAM }))
+    }
+
+    /// `t` doğruysa programı "sıfıra bölme" hatasıyla durdurur.
+    işlev dur(&değişken kendi, t: dboy) {
+        tanımla r#böl = Eylem::İkili(İkiliTür::Bölü, Hedef::Slot(t), İşlenen::Tam(1), İşlenen::Tam(0));
+        kendi.koy(Eylem::Eğer(İşlenen::Slot(t), vektör![Deyim { satır: kendi.satır, eylem: r#böl }], Vektör::yeni()));
+    }
+
+    // ---------- çağrılar ----------
+
+    /// `int = 3` gibi bir atama yerleşik işlevi örter; Python o noktadan sonra çağrıyı reddeder.
+    işlev yerleşik_mi(&kendi, ad: &metin) -> S<()> {
+        tanımla örtülü = eşleştir &kendi.fonk {
+            Var(f) => kendi.işlevler[f].yereller.içerir(ad) || kendi.genel_adlar.içerir(ad),
+            Yok => kendi.çevre.referans_olarak().is_some_and(|ç| ç.anahtar_içerir(ad)),
+        };
+        eğer örtülü {
+            döndür kendi.arıza(biçimle!("`{ad}` burada bir değişken, işlev olarak çağrılamaz"));
+        }
+        Tamam(())
+    }
+
+    işlev işlevi_çağır(&değişken kendi, ad: &metin, sıralı: &[İfade], adlı: &[(Metin, İfade)]) -> S<dboy> {
+        eğer kendi.fonk.yok_mu() && !kendi.tanımlananlar.içerir(ad) {
+            döndür kendi.arıza(biçimle!("`{ad}` tanımından önce çağrılıyor"));
+        }
+        tanımla parametreler = kendi.işlevler[ad].parametreler;
+        eğer sıralı.uzunluk() + adlı.uzunluk() != parametreler.uzunluk() {
+            tanımla (n, m) = (parametreler.uzunluk(), sıralı.uzunluk() + adlı.uzunluk());
+            döndür kendi.arıza(biçimle!("`{ad}` {n} argüman ister, {m} verildi"));
+        }
+        tanımla değişken sıra: Vektör<&Metin> = parametreler[..sıralı.uzunluk()].yinele().biriktir();
+        her (anahtar, _) içinde adlı {
+            eşleştir parametreler[sıralı.uzunluk()..].yinele().bul(|p| *p == anahtar) {
+                Var(p) => sıra.ekle(p),
+                Yok => döndür kendi.arıza(biçimle!("`{ad}` için `{anahtar}` argümanı geçersiz")),
+            }
+        }
+        tanımla ifadeler: Vektör<İfade> = sıralı.yinele().zincirle(adlı.yinele().eşle(|(_, i)| i)).çoğaltarak().biriktir();
+        tanımla değer_dizisi = kendi.ifadeler(&ifadeler)?;
+        her (p, (i, t)) içinde sıra.tüketerek_yinele().fermuarla(değer_dizisi) {
+            tanımla anahtar = biçimle!("{ad}:{p}");
+            Kendi::büyüt(&değişken kendi.parametre_türü, &değişken kendi.değişti, &anahtar, t);
+            tanımla slot = kendi.slot(anahtar);
+            kendi.kopyala(slot, i);
+        }
+        eğer tanımla Var(çağıran) = &kendi.fonk {
+            kendi.çağrılar.girdi(çağıran.çoğalt()).yoksa_varsayılan().yerleştir(ad.metne());
+        } değilse {
+            kendi.kökten.ekle((kendi.satır, ad.metne(), kendi.tanımlananlar.çoğalt()));
+        }
+        eğer !kendi.sıradakiler.yinele().herhangi(|s| s == ad) {
+            kendi.sıradakiler.ekle(ad.metne());
+        }
+        tanımla slot = kendi.slot(biçimle!("{ad}()"));
+        kendi.koy(Eylem::Çağır(slot));
+        kat(&değişken kendi.çevre, Var(kendi.işlevde_atanan.çoğalt()));
+        Tamam(slot)
+    }
+
+    işlev çağrı(&değişken kendi, ad: &metin, sıralı: &[İfade], adlı: &[(Metin, İfade)], hedef: Seçenek<dboy>) -> S<(İşlenen, Türler)> {
+        eğer kendi.işlevler.anahtar_içerir(ad) {
+            tanımla slot = kendi.işlevi_çağır(ad, sıralı, adlı)?;
+            tanımla t = kendi.dönüş_türü.al(ad).kopyalayarak().aç_yoksa(0);
+            eğer t == 0 || kendi.boş_dönen.içerir(ad) {
+                kendi.tür_hatası(biçimle!("`{ad}` her yolda değer döndürmüyor ama değeri kullanılıyor"))?;
+            }
+            // Sonraki çağrı aynı slota yazacağı için değer hemen alınır.
+            tanımla h = kendi.hedefe(hedef);
+            kendi.kopyala(h, İşlenen::Slot(slot));
+            döndür Tamam((İşlenen::Slot(h), t));
+        }
+        eğer !adlı.boş_mu() {
+            döndür kendi.arıza(biçimle!("`{ad}` adlı argüman almıyor"));
+        }
+        tanımla (en_az, en_çok) = eşleştir ad {
+            "input" => (0, 1),
+            "int" | "float" | "str" | "bool" | "len" | "abs" | "_sayi" => (1, 1),
+            "min" | "max" => (2, dboy::MAX),
+            "_es" | "_kucuk" | "_buyuk" => (2, 2),
+            "print" => döndür kendi.arıza("`print` bir değer döndürmez"),
+            _ => döndür kendi.arıza(biçimle!("`{ad}` işlevi tanımlı değil ya da desteklenmiyor")),
+        };
+        eğer !(en_az..=en_çok).içerir(&sıralı.uzunluk()) {
+            döndür kendi.arıza(biçimle!("`{ad}` için argüman sayısı desteklenmiyor: {}", sıralı.uzunluk()));
+        }
+        tanımla değer_dizisi = kendi.ifadeler(sıralı)?;
+        tanımla Var((a, t)) = değer_dizisi.ilk().çoğaltarak() değilse {
+            döndür Tamam((kendi.oku(hedef), YAZI));
+        };
+        tanımla tek = |cins, h| Eylem::Tekli(cins, Hedef::Slot(h), a.çoğalt());
+        Tamam(eşleştir ad {
+            "input" => {
+                tanımla istem = kendi.yazılır(a, t)?;
+                kendi.koy(Eylem::Tekli(TekliTür::Aktar, Hedef::Stdout, istem));
+                (kendi.oku(hedef), YAZI)
+            }
+            "int" eğer t & !TAMSI == 0 => (a, eğer t == 0 { 0 } değilse { TAM }),
+            "int" => {
+                tanımla h = kendi.hedefe(hedef);
+                kendi.koy(tek(TekliTür::Tamsayı, h));
+                (İşlenen::Slot(h), TAM)
+            }
+            "float" eğer t == ONDALIK => (a, t),
+            "float" | "_sayi" => {
+                tanımla (kat_sayısı, sonuç) = eşleştir (ad, t & YAZI) {
+                    ("float", _) => (İşlenen::Ondalık(1.0), ONDALIK),
+                    (_, 0) => (İşlenen::Tam(1), sayısal_sonuç(t, TAM)),
+                    _ => (İşlenen::Tam(1), TAM | ONDALIK),
+                };
+                tanımla h = kendi.hedefe(hedef);
+                kendi.ikili(İkiliTür::Çarpı, h, a, kat_sayısı);
+                (İşlenen::Slot(h), sonuç)
+            }
+            "str" eğer t & !(YAZI | MANTIK) == 0 => (kendi.yazılır(a, t)?, YAZI),
+            "str" => {
+                tanımla (boş, a) = (kendi.değişmez_koy("")?, kendi.yazılır(a, t)?);
+                tanımla h = kendi.hedefe(hedef);
+                kendi.ikili(İkiliTür::Yapıştır, h, boş, a);
+                (İşlenen::Slot(h), YAZI)
+            }
+            "bool" => {
+                tanımla h = kendi.geçici();
+                kendi.seç(a, h, İşlenen::Tam(1), İşlenen::Tam(0));
+                (İşlenen::Slot(h), MANTIK)
+            }
+            "len" => {
+                eğer t & !YAZI != 0 {
+                    kendi.tür_hatası(biçimle!("`len` metin ister, gelen: {}", yazı_adı(t)))?;
+                }
+                tanımla h = kendi.hedefe(hedef);
+                kendi.koy(tek(TekliTür::Boy, h));
+                (İşlenen::Slot(h), TAM)
+            }
+            "abs" => {
+                kendi.sayı_olmalı(t)?;
+                tanımla (h, k) = (kendi.geçici(), kendi.geçici());
+                kendi.kopyala(h, a.çoğalt());
+                kendi.ikili(İkiliTür::Küçük, k, a.çoğalt(), İşlenen::Tam(0));
+                tanımla ters = Eylem::İkili(İkiliTür::Çarpı, Hedef::Slot(h), a, İşlenen::Tam(-1));
+                kendi.koy(Eylem::Eğer(İşlenen::Slot(k), vektör![Deyim { satır: kendi.satır, eylem: ters }], Vektör::yeni()));
+                eğer t & ONDALIK != 0 {
+                    // -0.0 + 0 = 0.0
+                    kendi.ikili(İkiliTür::Artı, h, İşlenen::Slot(h), İşlenen::Tam(0));
+                }
+                (İşlenen::Slot(h), sayısal_sonuç(t, TAM))
+            }
+            "min" | "max" => {
+                tanımla türler = değer_dizisi.yinele().katla(0, |tümü, (_, t)| tümü | t);
+                eğer türler & YAZI != 0 && türler != YAZI {
+                    kendi.tür_hatası(biçimle!("bu türler karşılaştırılamıyor: {}", yazı_adı(türler)))?;
+                }
+                tanımla cins = eğer ad == "min" { İkiliTür::Küçük } değilse { İkiliTür::Büyük };
+                tanımla (h, k) = (kendi.geçici(), kendi.geçici());
+                kendi.kopyala(h, a);
+                her (b, _) içinde &değer_dizisi[1..] {
+                    kendi.ikili(cins, k, b.çoğalt(), İşlenen::Slot(h));
+                    tanımla getir = Eylem::Tekli(TekliTür::Aktar, Hedef::Slot(h), b.çoğalt());
+                    kendi.koy(Eylem::Eğer(İşlenen::Slot(k), vektör![Deyim { satır: kendi.satır, eylem: getir }], Vektör::yeni()));
+                }
+                (İşlenen::Slot(h), türler)
+            }
+            // pm12py yardımcıları: Pyh0n m1n1'in kendi karşılaştırma kuralları.
+            _ => {
+                tanımla cins = eşleştir ad {
+                    "_es" => İkiliTür::Eş,
+                    "_kucuk" => İkiliTür::Küçük,
+                    _ => İkiliTür::Büyük,
+                };
+                tanımla h = kendi.hedefe(hedef);
+                kendi.ikili(cins, h, a, değer_dizisi[1].0.çoğalt());
+                (İşlenen::Slot(h), TAM)
+            }
+        })
+    }
+
+    işlev oku(&değişken kendi, hedef: Seçenek<dboy>) -> İşlenen {
+        tanımla h = kendi.hedefe(hedef);
+        kendi.koy(Eylem::Oku(Hedef::Slot(h)));
+        İşlenen::Slot(h)
+    }
+}

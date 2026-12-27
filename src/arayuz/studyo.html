@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Pyh0n m1n1 Stüdyo</title>
+<link rel="stylesheet" href="ortak.css">
+<style>
+body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+
+/* menü */
+#menu { display: flex; align-items: center; background: var(--birincil); padding: 0 8px; }
+.menu-kok { position: relative; }
+.menu-kok > button { min-height: 30px; padding: 0 10px; background: none; border: 0; border-radius: 4px; cursor: pointer; }
+.menu-kok > button:hover, .menu-kok > button[aria-expanded="true"] { background: var(--ikincil); }
+.acilan { position: absolute; top: 100%; left: 0; z-index: 40; min-width: 264px; padding: 4px; background: var(--kart); border: 1px solid var(--kenar-guclu); border-radius: 6px; box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
+.acilan button { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: 4px; background: none; text-align: left; cursor: pointer; }
+.acilan button:hover, .acilan button:focus { background: var(--ikincil); }
+.acilan button:disabled { opacity: .45; background: none; cursor: default; }
+.acilan button > .ad { grid-column: 2; }
+.acilan button > .ikon { grid-column: 1; grid-row: 1; }
+.acilan kbd { font: inherit; color: var(--soluk); padding-left: 24px; }
+.acilan hr { border: 0; border-top: 1px solid var(--kenar); margin: 4px 0; }
+#baslik { margin-left: auto; padding-right: 8px; color: var(--soluk); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* araç çubuğu */
+#araclar { display: flex; align-items: center; gap: 2px; padding: 4px 8px; background: var(--birincil); border-bottom: 1px solid var(--kenar); overflow: hidden; }
+#araclar .ayrac { width: 1px; height: 20px; margin: 0 6px; background: var(--kenar-guclu); flex: none; }
+#araclar .sag { margin-left: auto; }
+#araclar .dugme { flex: none; }
+
+/* çalışma alanı */
+#alan { display: grid; min-height: 0; grid-template-columns: var(--sol, 256px) 5px minmax(0, 1fr); }
+#alan.solsuz { grid-template-columns: 0 0 minmax(0, 1fr); }
+.bolme { background: var(--kenar); position: relative; touch-action: none; transition: background-color .15s; }
+.bolme::after { content: ""; position: absolute; inset: 0; z-index: 5; }
+.bolme.dikey { cursor: col-resize; }
+.bolme.dikey::after { inset: 0 -3px; }
+.bolme.yatay { cursor: row-resize; }
+.bolme.yatay::after { inset: -3px 0; }
+.bolme:hover, .bolme:focus-visible, .bolme.tutuldu { background: var(--vurgu); outline: none; }
+aside { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; background: var(--kart); }
+.sekmecik { display: flex; align-items: center; background: var(--birincil); border-bottom: 1px solid var(--kenar); min-height: 35px; }
+.sekmecik [role="tab"] { min-height: 34px; padding: 0 14px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--soluk); cursor: pointer; white-space: nowrap; }
+.sekmecik [role="tab"]:hover { color: var(--metin); }
+.sekmecik [role="tab"][aria-selected="true"] { color: var(--metin); border-bottom-color: var(--vurgu); }
+.sekmecik .sag { margin-left: auto; display: flex; padding-right: 4px; }
+.panel { overflow: auto; min-height: 0; padding: 4px 0 16px; }
+.bolum { display: flex; align-items: center; gap: 4px; padding: 6px 4px 4px 12px; font-size: 12px; font-weight: 600; color: var(--soluk); }
+.bolum > span { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dal { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 8px 0 calc(12px + var(--kat, 0) * 14px); background: none; border: 0; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
+.dal > span { overflow: hidden; text-overflow: ellipsis; }
+.dal:hover { background: var(--yuzey); }
+.dal.secili { background: var(--ikincil); }
+.dal .ikon { color: var(--soluk); }
+.dal .ok-ikon { width: 12px; height: 12px; transition: transform .15s; }
+.dal[aria-expanded="true"] .ok-ikon { transform: rotate(90deg); }
+.ipucu { padding: 4px 12px 8px; color: var(--soluk); }
+.ipucu .dugme { margin-top: 8px; }
+.komut { display: grid; grid-template-columns: 26px 68px minmax(0, 1fr); gap: 8px; align-items: baseline; width: 100%; padding: 5px 12px; background: none; border: 0; text-align: left; cursor: pointer; }
+.komut:hover { background: var(--yuzey); }
+.komut:disabled { cursor: default; opacity: .6; background: none; }
+.komut .adet { color: var(--soluk); text-align: right; font-variant-numeric: tabular-nums; }
+.komut .kod { color: var(--r-komut); font-family: var(--kod); }
+.komut .ne { color: var(--soluk); font-size: 12px; }
+
+#orta { display: grid; min-width: 0; min-height: 0; grid-template-rows: minmax(0, 1fr) 5px var(--alt, 220px); }
+#orta.altsiz { grid-template-rows: minmax(0, 1fr) 0 0; }
+#ust { display: grid; min-width: 0; min-height: 0; grid-template-columns: minmax(0, 1fr) 5px var(--sag, 40%); }
+#ust.sagsiz { grid-template-columns: minmax(0, 1fr) 0 0; }
+.bolge { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; }
+.cubuk { display: flex; background: var(--birincil); border-bottom: 1px solid var(--kenar); min-height: 35px; }
+#sekmeler { display: flex; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.sekme { display: flex; align-items: center; flex: none; max-width: 240px; border-right: 1px solid var(--kenar); border-top: 2px solid transparent; }
+.sekme.etkin { background: var(--zemin); border-top-color: var(--vurgu); }
+.sekme:hover:not(.etkin) { background: var(--yuzey); }
+.sekme [role="tab"] { display: flex; align-items: center; min-height: 32px; min-width: 0; padding: 0 4px 0 12px; background: none; border: 0; color: var(--soluk); cursor: pointer; }
+.sekme [role="tab"] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sekme.etkin [role="tab"] { color: var(--metin); }
+.sekme .kapat { position: relative; display: grid; place-items: center; width: 24px; height: 24px; margin-right: 4px; padding: 0; background: none; border: 0; border-radius: 4px; color: var(--soluk); cursor: pointer; }
+.sekme .kapat:hover { background: var(--ikincil); color: var(--metin); }
+.sekme .kapat .ikon { width: 14px; height: 14px; }
+.sekme.kirli .kapat:not(:hover, :focus-visible) .ikon { display: none; }
+.sekme.kirli .kapat:not(:hover, :focus-visible)::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--metin); }
+#bul { grid-row: 2; display: flex; align-items: center; gap: 4px; padding: 4px 8px; background: var(--kart); border-bottom: 1px solid var(--kenar); }
+#bul input { width: 240px; min-width: 80px; }
+#bul output { min-width: 72px; color: var(--soluk); }
+input[type="text"] { min-height: 28px; padding: 0 8px; background: var(--zemin); color: var(--metin); border: 1px solid var(--kenar-guclu); border-radius: 4px; font: inherit; user-select: text; }
+.govde { grid-row: 3; position: relative; min-height: 0; }
+.govde > .duzenleyici { position: absolute; inset: 0; }
+.govde.eski .duzenleyici { opacity: .5; }
+.bulunan { position: absolute; top: 8px; height: var(--satir); background: rgb(251 191 36 / .4); outline: 1px solid var(--uyari); pointer-events: none; }
+#bos { position: absolute; inset: 0; display: grid; place-content: center; gap: 8px; padding: 24px; overflow: auto; }
+#bos h2 { font-size: 18px; font-weight: 600; }
+#bos p { color: var(--soluk); margin-bottom: 8px; }
+#bos .dugme { justify-content: flex-start; width: 264px; }
+.cubuk h2 { font-size: 13px; font-weight: 400; margin: auto auto auto 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#canli-not { position: absolute; inset: 16px; color: var(--soluk); }
+
+#altpanel { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; background: var(--zemin); }
+#cikti-bolum { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+#cikti { margin: 0; padding: 8px 16px; overflow: auto; font: 13px/1.55 var(--kod); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#cikti .hata { color: var(--hata); }
+#cikti .girdi { color: var(--r-sayi); }
+#cikti .bilgi { color: var(--soluk); }
+#girdi { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--kart); border-top: 1px solid var(--kenar); }
+#girdi input { flex: 1; min-width: 80px; font-family: var(--kod); }
+#sorunlar { overflow: auto; padding: 4px 0; }
+#sorunlar .ipucu { padding-top: 8px; }
+
+footer { display: flex; align-items: center; gap: 20px; min-height: 26px; padding: 0 12px; background: var(--birincil); border-top: 1px solid var(--kenar); color: var(--soluk); font-size: 12px; white-space: nowrap; }
+footer #durum { color: var(--metin); overflow: hidden; text-overflow: ellipsis; }
+footer #cozum { margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--metin); }
+footer .calisiyor::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--vurgu); }
+dialog table { border-collapse: collapse; margin-top: 8px; }
+dialog td { padding: 4px 24px 4px 0; }
+dialog td:first-child { color: var(--soluk); }
+</style>
+</head>
+<body>
+<nav id="menu" role="menubar" aria-label="Ana menü"><span id="baslik"></span></nav>
+<div id="araclar" role="toolbar" aria-label="Araç çubuğu"></div>
+<main id="alan">
+  <aside id="sol" aria-label="Yan panel">
+    <div class="sekmecik" role="tablist" aria-label="Yan panel">
+      <button role="tab" id="s-gezgin" aria-controls="gezgin" aria-selected="true">Gezgin</button>
+      <button role="tab" id="s-komutlar" aria-controls="komutlar" aria-selected="false" tabindex="-1">Komutlar</button>
+    </div>
+    <div class="panel" id="gezgin" role="tabpanel" aria-labelledby="s-gezgin"></div>
+    <div class="panel" id="komutlar" role="tabpanel" aria-labelledby="s-komutlar" hidden></div>
+  </aside>
+  <div class="bolme dikey" id="b-sol" role="separator" aria-orientation="vertical" aria-label="Yan panel genişliği" tabindex="0"></div>
+  <div id="orta">
+    <div id="ust">
+      <section class="bolge" aria-label="Düzenleyici">
+        <div class="cubuk"><div id="sekmeler" role="tablist" aria-label="Açık dosyalar"></div></div>
+        <form id="bul" role="search" hidden>
+          <input type="text" id="bul-yazi" aria-label="Aranacak metin" placeholder="Bul" spellcheck="false" autocomplete="off">
+          <output id="bul-sayi"></output>
+          <button type="button" class="dugme" id="bul-once" data-ikon="yukari" aria-label="Önceki" title="Önceki (Shift+Enter)"></button>
+          <button type="button" class="dugme" id="bul-sonra" data-ikon="asagi" aria-label="Sonraki" title="Sonraki (Enter)"></button>
+          <button type="button" class="dugme" id="bul-kapat" data-ikon="kapat" aria-label="Aramayı kapat" title="Kapat (Esc)"></button>
+        </form>
+        <div class="govde" id="govde"><div id="bos" hidden>
+          <h2>Açık dosya yok</h2>
+          <p>Bir .p01 ya da .py dosyasını buraya sürükleyip bırakabilirsin.</p>
+        </div></div>
+      </section>
+      <div class="bolme dikey" id="b-sag" role="separator" aria-orientation="vertical" aria-label="Çeviri paneli genişliği" tabindex="0"></div>
+      <section class="bolge" id="canli" aria-label="Canlı çeviri">
+        <div class="cubuk">
+          <h2 id="canli-ad">Canlı çeviri</h2>
+          <button class="dugme" id="canli-kopyala" data-ikon="kopyala">Kopyala</button>
+          <button class="dugme" id="canli-ac" data-ikon="yeni">Sekmede aç</button>
+        </div>
+        <div class="govde" id="canli-govde"><p id="canli-not" hidden></p></div>
+      </section>
+    </div>
+    <div class="bolme yatay" id="b-alt" role="separator" aria-orientation="horizontal" aria-label="Alt panel yüksekliği" tabindex="0"></div>
+    <section id="altpanel" aria-label="Alt panel">
+      <div class="sekmecik" role="tablist" aria-label="Alt panel">
+        <button role="tab" id="s-cikti" aria-controls="cikti-bolum" aria-selected="true">Çıktı</button>
+        <button role="tab" id="s-sorunlar" aria-controls="sorunlar" aria-selected="false" tabindex="-1">Hata listesi</button>
+        <div class="sag"><button class="dugme" id="cikti-temizle" data-ikon="temizle" aria-label="Çıktıyı temizle" title="Çıktıyı temizle"></button></div>
+      </div>
+      <div id="cikti-bolum" role="tabpanel" aria-labelledby="s-cikti">
+        <pre id="cikti" tabindex="0" aria-label="Program çıktısı"></pre>
+        <form id="girdi" hidden>
+          <label for="girdi-yazi">Girdi</label>
+          <input type="text" id="girdi-yazi" spellcheck="false" autocomplete="off">
+          <button class="dugme cerceve" data-ikon="gonder">Gönder</button>
+          <button type="button" class="dugme" id="girdi-bitir" title="Programa girdinin bittiğini bildirir (EOF)">Girdiyi bitir</button>
+        </form>
+      </div>
+      <div id="sorunlar" role="tabpanel" aria-labelledby="s-sorunlar" hidden></div>
+    </section>
+  </div>
+</main>
+<footer><span id="durum" role="status">Hazır</span><span id="cozum"></span><span id="konum"></span><span id="dil"></span></footer>
+<script src="ortak.js"></script>
+<script src="studyo.js"></script>
+</body>
+</html>

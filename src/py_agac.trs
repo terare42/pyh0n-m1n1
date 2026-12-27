@@ -1,0 +1,736 @@
+//! Python'un desteklenen alt kümesinin ağacı ve ayrıştırıcısı.
+
+kullan sandık::sorun::Arıza;
+kullan sandık::py_simge::{kendi, FParça, PyKonumlu, PySimge};
+
+tür S<T> = Sonuç<T, Arıza>;
+
+/// pm12py'nin eklediği yardımcı işlevlerin ilk satırı. py2pm1 bu işlevleri çevirmez, karşılıklarını bilir.
+açık sabit YARDIMCI_İMİ: &metin = "pm12py yardımcısı";
+
+#[türet(HataAyıklama, Çoğaltılabilir, Kopya, KısmiEşit, Eşit)]
+açık sayım Aritmetik {
+    Artı,
+    Eksi,
+    Çarpı,
+    Bölü,
+    TamBölü,
+    Kalan,
+    Üs,
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, Kopya, KısmiEşit, Eşit)]
+açık sayım Kıyas {
+    Eşittir,
+    Farklı,
+    Küçük,
+    Büyük,
+    KüçükEşit,
+    BüyükEşit,
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, Kopya, KısmiEşit, Eşit)]
+açık sayım Tek {
+    Artı,
+    Eksi,
+    Değil,
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+açık yapı İfade {
+    açık satır: dboy,
+    açık cins: İfadeTür,
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+açık sayım İfadeTür {
+    Tam(t128),
+    Ondalık(k64),
+    Yazı(Metin),
+    Mantık(mantıksal),
+    Ad(Metin),
+    Tekli(Tek, Kutu<İfade>),
+    İkili(Aritmetik, Kutu<İfade>, Kutu<İfade>),
+    Kıyas(Kutu<İfade>, Vektör<(Kıyas, İfade)>),
+    Ve(Vektör<İfade>),
+    Veya(Vektör<İfade>),
+    /// koşul, doğruysa, yanlışsa
+    Koşullu(Kutu<İfade>, Kutu<İfade>, Kutu<İfade>),
+    Çağrı(Metin, Vektör<İfade>, Vektör<(Metin, İfade)>),
+    /// f-string: parçaların metin biçimleri birleştirilir.
+    Biçimli(Vektör<İfade>),
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+açık yapı PyDeyim {
+    açık satır: dboy,
+    açık cins: PyDeyimTür,
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+açık sayım PyDeyimTür {
+    /// `a = b = 1` iki hedef, `a, b = 1, 2` iki adlı tek hedef.
+    Ata(Vektör<Vektör<Metin>>, Vektör<İfade>),
+    Artır(Metin, Aritmetik, İfade),
+    Eğer(İfade, Vektör<PyDeyim>, Vektör<PyDeyim>),
+    /// İlk alan döngünün sıra numarasıdır.
+    Sürece(dboy, İfade, Vektör<PyDeyim>),
+    Aralık(dboy, Metin, Vektör<İfade>, Vektör<PyDeyim>),
+    Kır,
+    Sürdür,
+    Geç,
+    Tanım(Metin, Vektör<Metin>, Vektör<PyDeyim>),
+    Döndür(Seçenek<İfade>),
+    Genel(Vektör<Metin>),
+    İfade(İfade),
+}
+
+sabit AYRILMIŞ: &[&metin] = &[
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def",
+    "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda",
+    "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
+];
+
+sabit EN_DERİN: dboy = 200;
+
+açık işlev python_oku(kaynak: &metin) -> S<Vektör<PyDeyim>> {
+    tanımla değişken o = Ayrıştırıcı::kur(py_simge::simgelere_ayır(kaynak)?);
+    tanımla değişken deyimler = Vektör::yeni();
+    sürece o.bak() != &PySimge::Bitti {
+        o.deyim(&değişken deyimler)?;
+    }
+    Tamam(deyimler)
+}
+
+yapı Ayrıştırıcı {
+    s: Vektör<PyKonumlu>,
+    i: dboy,
+    döngü_no: dboy,
+    derinlik: dboy,
+}
+
+uygula Ayrıştırıcı {
+    işlev kur(s: Vektör<PyKonumlu>) -> Kendi {
+        Ayrıştırıcı { s, i: 0, döngü_no: 0, derinlik: 0 }
+    }
+
+    işlev bak(&kendi) -> &PySimge {
+        &kendi.s[kendi.i].simge
+    }
+
+    işlev satır(&kendi) -> dboy {
+        kendi.s[kendi.i].satır
+    }
+
+    işlev ilerle(&değişken kendi) -> PySimge {
+        tanımla simge = kendi.s[kendi.i].simge.çoğalt();
+        // Son simge hep `Bitti`; onun ötesine geçilmez.
+        eğer kendi.i + 1 < kendi.s.uzunluk() {
+            kendi.i += 1;
+        }
+        simge
+    }
+
+    işlev arıza<T>(&kendi, ileti: uygula HedefeDönüşür<Metin>) -> S<T> {
+        tanımla k = &kendi.s[kendi.i];
+        Hata(Arıza::konumlu(k.satır, k.sütun, ileti))
+    }
+
+    işlev sözcük_mü(&kendi, sözcük: &metin) -> mantıksal {
+        eşleşir_mi!(kendi.bak(), PySimge::Ad(ad) eğer ad == sözcük)
+    }
+
+    işlev op_mu(&kendi, op: &metin) -> mantıksal {
+        eşleşir_mi!(kendi.bak(), PySimge::Op(o) eğer *o == op)
+    }
+
+    işlev sözcük(&değişken kendi, sözcük: &metin) -> mantıksal {
+        tanımla var = kendi.sözcük_mü(sözcük);
+        eğer var {
+            kendi.ilerle();
+        }
+        var
+    }
+
+    işlev op(&değişken kendi, op: &metin) -> mantıksal {
+        tanımla var = kendi.op_mu(op);
+        eğer var {
+            kendi.ilerle();
+        }
+        var
+    }
+
+    işlev gerek(&değişken kendi, op: &metin) -> S<()> {
+        eğer kendi.op(op) { Tamam(()) } değilse { kendi.arıza(biçimle!("`{op}` bekleniyordu, gelen: {}", kendi.gelen())) }
+    }
+
+    işlev gelen(&kendi) -> Metin {
+        eşleştir kendi.bak() {
+            PySimge::Ad(ad) => biçimle!("`{ad}`"),
+            PySimge::Tam(n) => biçimle!("`{n}`"),
+            PySimge::Ondalık(n) => biçimle!("`{n}`"),
+            PySimge::Yazı(_) | PySimge::FYazı(_) => "metin".içine(),
+            PySimge::Op(o) => biçimle!("`{o}`"),
+            PySimge::YeniSatır => "satır sonu".içine(),
+            PySimge::Girinti => "beklenmeyen girinti".içine(),
+            PySimge::Çıkıntı => "blok sonu".içine(),
+            PySimge::Bitti => "dosya sonu".içine(),
+        }
+    }
+
+    işlev ad(&değişken kendi) -> S<Metin> {
+        eşleştir kendi.bak() {
+            PySimge::Ad(ad) eğer !AYRILMIŞ.içerir(&ad.metin_olarak()) => {
+                tanımla ad = ad.çoğalt();
+                kendi.ilerle();
+                Tamam(ad)
+            }
+            _ => kendi.arıza(biçimle!("ad bekleniyordu, gelen: {}", kendi.gelen())),
+        }
+    }
+
+    // ---------- deyimler ----------
+
+    işlev blok(&değişken kendi) -> S<Vektör<PyDeyim>> {
+        kendi.gerek(":")?;
+        tanımla değişken deyimler = Vektör::yeni();
+        eğer kendi.bak() != &PySimge::YeniSatır {
+            kendi.yalın_satır(&değişken deyimler)?;
+            döndür Tamam(deyimler);
+        }
+        kendi.ilerle();
+        eğer kendi.bak() != &PySimge::Girinti {
+            döndür kendi.arıza("girintili blok bekleniyordu");
+        }
+        kendi.ilerle();
+        sürece kendi.bak() != &PySimge::Çıkıntı {
+            kendi.deyim(&değişken deyimler)?;
+        }
+        kendi.ilerle();
+        Tamam(deyimler)
+    }
+
+    işlev deyim(&değişken kendi, çıktı: &değişken Vektör<PyDeyim>) -> S<()> {
+        tanımla satır = kendi.satır();
+        tanımla sözcük = eşleştir kendi.bak() {
+            PySimge::Ad(ad) => ad.çoğalt(),
+            PySimge::Girinti => döndür kendi.arıza("beklenmeyen girinti"),
+            _ => Metin::yeni(),
+        };
+        tanımla cins = eşleştir sözcük.metin_olarak() {
+            "if" => {
+                kendi.ilerle();
+                kendi.eğer_koy()?
+            }
+            "while" => {
+                kendi.ilerle();
+                tanımla koşul_ifadesi = kendi.ifade()?;
+                tanımla no = kendi.yeni_döngü();
+                tanımla gövde = kendi.blok()?;
+                kendi.döngü_else()?;
+                PyDeyimTür::Sürece(no, koşul_ifadesi, gövde)
+            }
+            "for" => {
+                kendi.ilerle();
+                tanımla ad = kendi.ad()?;
+                eğer !kendi.sözcük("in") {
+                    döndür kendi.arıza("`for` yalnız `for ad in range(...)` biçiminde desteklenir");
+                }
+                tanımla ifade = kendi.ifade()?;
+                tanımla İfadeTür::Çağrı(işlev_adı, sınırlar, adlılar) = ifade.cins değilse {
+                    döndür Hata(Arıza::konumlu(satır, 0, "`for` yalnız `range(...)` üzerinde dönebilir"));
+                };
+                eğer işlev_adı != "range" || !adlılar.boş_mu() || !(1..=3).içerir(&sınırlar.uzunluk()) {
+                    döndür Hata(Arıza::konumlu(satır, 0, "`for` yalnız 1-3 değerli `range(...)` üzerinde dönebilir"));
+                }
+                tanımla no = kendi.yeni_döngü();
+                tanımla gövde = kendi.blok()?;
+                kendi.döngü_else()?;
+                PyDeyimTür::Aralık(no, ad, sınırlar, gövde)
+            }
+            "def" => {
+                kendi.ilerle();
+                tanımla ad = kendi.ad()?;
+                tanımla değişken parametreler: Vektör<Metin> = Vektör::yeni();
+                kendi.gerek("(")?;
+                sürece !kendi.op(")") {
+                    eğer kendi.op_mu("*") || kendi.op_mu("**") || kendi.op_mu("/") {
+                        döndür kendi.arıza("yalnız düz parametreler desteklenir");
+                    }
+                    tanımla p = kendi.ad()?;
+                    eğer parametreler.içerir(&p) {
+                        döndür kendi.arıza(biçimle!("`{p}` parametresi iki kez yazılmış"));
+                    }
+                    parametreler.ekle(p);
+                    eğer kendi.op(":") {
+                        kendi.ifade()?;
+                    }
+                    eğer kendi.op_mu("=") {
+                        döndür kendi.arıza("varsayılan parametre değeri desteklenmiyor");
+                    }
+                    eğer !kendi.op(",") {
+                        kendi.gerek(")")?;
+                        kır;
+                    }
+                }
+                eğer kendi.op("->") {
+                    kendi.tür_notu()?;
+                }
+                eğer kendi.yardımcıyı_atla() {
+                    döndür Tamam(());
+                }
+                PyDeyimTür::Tanım(ad, parametreler, kendi.blok()?)
+            }
+            "class" | "try" | "with" | "async" => {
+                döndür kendi.arıza(biçimle!("`{sözcük}` desteklenmiyor"));
+            }
+            _ => döndür kendi.yalın_satır(çıktı),
+        };
+        çıktı.ekle(PyDeyim { satır, cins });
+        Tamam(())
+    }
+
+    /// `None` dönüş notu ad değildir, o yüzden ayrıca kabul edilir.
+    işlev tür_notu(&değişken kendi) -> S<()> {
+        eğer !kendi.sözcük("None") {
+            kendi.ifade()?;
+        }
+        Tamam(())
+    }
+
+    işlev yeni_döngü(&değişken kendi) -> dboy {
+        kendi.döngü_no += 1;
+        kendi.döngü_no - 1
+    }
+
+    işlev döngü_else(&kendi) -> S<()> {
+        eğer kendi.sözcük_mü("else") { kendi.arıza("döngüye bağlı `else` desteklenmiyor") } değilse { Tamam(()) }
+    }
+
+    /// pm12py'nin kendi yardımcı işlevi ise gövdesini okumadan geçer.
+    işlev yardımcıyı_atla(&değişken kendi) -> mantıksal {
+        tanımla imli = eşleşir_mi!(
+            kendi.s.al(kendi.i..kendi.i + 4),
+            Var([a, b, c, d]) eğer a.simge == PySimge::Op(":")
+                && b.simge == PySimge::YeniSatır
+                && c.simge == PySimge::Girinti
+                && eşleşir_mi!(&d.simge, PySimge::Yazı(y) eğer y == YARDIMCI_İMİ)
+        );
+        eğer imli {
+            tanımla değişken derin = 0;
+            döngü {
+                eşleştir kendi.ilerle() {
+                    PySimge::Girinti => derin += 1,
+                    PySimge::Çıkıntı eğer derin == 1 => kır,
+                    PySimge::Çıkıntı => derin -= 1,
+                    _ => {}
+                }
+            }
+        }
+        imli
+    }
+
+    işlev eğer_koy(&değişken kendi) -> S<PyDeyimTür> {
+        tanımla koşul_ifadesi = kendi.ifade()?;
+        tanımla gövde = kendi.blok()?;
+        tanımla satır = kendi.satır();
+        tanımla yanlışsa = eğer kendi.sözcük("elif") {
+            kendi.derine()?;
+            tanımla iç = kendi.eğer_koy()?;
+            kendi.derinlik -= 1;
+            vektör![PyDeyim { satır, cins: iç }]
+        } değilse eğer kendi.sözcük("else") {
+            kendi.blok()?
+        } değilse {
+            Vektör::yeni()
+        };
+        Tamam(PyDeyimTür::Eğer(koşul_ifadesi, gövde, yanlışsa))
+    }
+
+    işlev yalın_satır(&değişken kendi, çıktı: &değişken Vektör<PyDeyim>) -> S<()> {
+        döngü {
+            tanımla satır = kendi.satır();
+            tanımla cins = kendi.yalın_deyim()?;
+            çıktı.ekle(PyDeyim { satır, cins });
+            tanımla noktalı = kendi.op(";");
+            eğer kendi.bak() == &PySimge::YeniSatır {
+                kendi.ilerle();
+                döndür Tamam(());
+            }
+            eğer !noktalı {
+                döndür kendi.arıza(biçimle!("satır sonu bekleniyordu, gelen: {}", kendi.gelen()));
+            }
+        }
+    }
+
+    işlev yalın_deyim(&değişken kendi) -> S<PyDeyimTür> {
+        tanımla sözcük = eşleştir kendi.bak() {
+            PySimge::Ad(ad) => ad.çoğalt(),
+            _ => Metin::yeni(),
+        };
+        eşleştir sözcük.metin_olarak() {
+            "pass" => {
+                kendi.ilerle();
+                döndür Tamam(PyDeyimTür::Geç);
+            }
+            "break" => {
+                kendi.ilerle();
+                döndür Tamam(PyDeyimTür::Kır);
+            }
+            "continue" => {
+                kendi.ilerle();
+                döndür Tamam(PyDeyimTür::Sürdür);
+            }
+            "return" => {
+                kendi.ilerle();
+                tanımla boş = eşleşir_mi!(kendi.bak(), PySimge::YeniSatır | PySimge::Op(";"));
+                eğer boş || kendi.sözcük("None") {
+                    döndür Tamam(PyDeyimTür::Döndür(Yok));
+                }
+                tanımla değer = kendi.ifade()?;
+                eğer kendi.op_mu(",") {
+                    döndür kendi.arıza("birden çok değer döndürmek desteklenmiyor");
+                }
+                döndür Tamam(PyDeyimTür::Döndür(Var(değer)));
+            }
+            "global" => {
+                kendi.ilerle();
+                tanımla değişken adlar = vektör![kendi.ad()?];
+                sürece kendi.op(",") {
+                    adlar.ekle(kendi.ad()?);
+                }
+                döndür Tamam(PyDeyimTür::Genel(adlar));
+            }
+            "import" | "from" => döndür kendi.arıza("modüller desteklenmiyor"),
+            "del" | "assert" | "raise" | "nonlocal" | "yield" => {
+                döndür kendi.arıza(biçimle!("`{sözcük}` desteklenmiyor"));
+            }
+            _ => {}
+        }
+        tanımla değişken taraflar = vektör![kendi.liste()?];
+        sabit ARTIRMALAR: &[(&metin, Aritmetik)] = &[
+            ("+=", Aritmetik::Artı), ("-=", Aritmetik::Eksi), ("*=", Aritmetik::Çarpı), ("/=", Aritmetik::Bölü),
+            ("//=", Aritmetik::TamBölü), ("%=", Aritmetik::Kalan), ("**=", Aritmetik::Üs),
+        ];
+        eğer tanımla Var(&(_, işlem)) = ARTIRMALAR.yinele().bul(|(op, _)| kendi.op_mu(op)) {
+            kendi.ilerle();
+            tanımla ad = kendi.hedef_adları(&taraflar[0])?;
+            tanımla [ad] = ad.as_slice() değilse { döndür kendi.arıza("bu atamanın solunda tek ad olmalı") };
+            döndür Tamam(PyDeyimTür::Artır(ad.çoğalt(), işlem, kendi.ifade()?));
+        }
+        eğer kendi.op(":") {
+            // `x: int = 5`; tür notu çeviriyi etkilemez.
+            tanımla adlar = kendi.hedef_adları(&taraflar[0])?;
+            kendi.tür_notu()?;
+            eğer !kendi.op("=") {
+                döndür Tamam(PyDeyimTür::Geç);
+            }
+            döndür Tamam(PyDeyimTür::Ata(vektör![adlar], vektör![kendi.ifade()?]));
+        }
+        sürece kendi.op("=") {
+            taraflar.ekle(kendi.liste()?);
+        }
+        tanımla değişken değer_dizisi = taraflar.çıkar().aç_mesajla("en az bir taraf okundu");
+        eğer taraflar.boş_mu() {
+            eğer değer_dizisi.uzunluk() > 1 {
+                döndür kendi.arıza("demetler desteklenmiyor");
+            }
+            döndür Tamam(PyDeyimTür::İfade(değer_dizisi.sil(0)));
+        }
+        tanımla hedefler = taraflar.yinele().eşle(|t| kendi.hedef_adları(t)).biriktir::<S<Vektör<_>>>()?;
+        eğer hedefler.yinele().herhangi(|h| h.uzunluk() != değer_dizisi.uzunluk()) {
+            döndür kendi.arıza("atamanın iki yanındaki değer sayısı aynı olmalı (demet ve liste desteklenmiyor)");
+        }
+        Tamam(PyDeyimTür::Ata(hedefler, değer_dizisi))
+    }
+
+    işlev liste(&değişken kendi) -> S<Vektör<İfade>> {
+        tanımla değişken değer_dizisi = vektör![kendi.ifade()?];
+        sürece kendi.op(",") {
+            eğer eşleşir_mi!(kendi.bak(), PySimge::YeniSatır | PySimge::Op("=" | ";")) {
+                döndür kendi.arıza("tek öğeli demet desteklenmiyor");
+            }
+            değer_dizisi.ekle(kendi.ifade()?);
+        }
+        Tamam(değer_dizisi)
+    }
+
+    işlev hedef_adları(&kendi, taraf: &[İfade]) -> S<Vektör<Metin>> {
+        taraf
+            .yinele()
+            .eşle(|i| eşleştir &i.cins {
+                İfadeTür::Ad(ad) => Tamam(ad.çoğalt()),
+                _ => kendi.arıza("atamanın solunda yalnız değişken adı olabilir"),
+            })
+            .biriktir()
+    }
+
+    // ---------- ifadeler ----------
+
+    işlev derine(&değişken kendi) -> S<()> {
+        kendi.derinlik += 1;
+        eğer kendi.derinlik > EN_DERİN { kendi.arıza("ifade çok derin") } değilse { Tamam(()) }
+    }
+
+    işlev ifade(&değişken kendi) -> S<İfade> {
+        kendi.derine()?;
+        tanımla satır = kendi.satır();
+        eğer kendi.sözcük_mü("lambda") {
+            döndür kendi.arıza("`lambda` desteklenmiyor");
+        }
+        tanımla doğruysa = kendi.veya()?;
+        tanımla sonuç = eğer kendi.sözcük("if") {
+            tanımla koşul_ifadesi = kendi.veya()?;
+            eğer !kendi.sözcük("else") {
+                döndür kendi.arıza("koşullu ifadede `else` bekleniyordu");
+            }
+            tanımla yanlışsa = kendi.ifade()?;
+            tanımla cins = İfadeTür::Koşullu(Kutu::yeni(koşul_ifadesi), Kutu::yeni(doğruysa), Kutu::yeni(yanlışsa));
+            İfade { satır, cins }
+        } değilse {
+            doğruysa
+        };
+        kendi.derinlik -= 1;
+        Tamam(sonuç)
+    }
+
+    işlev veya(&değişken kendi) -> S<İfade> {
+        tanımla satır = kendi.satır();
+        tanımla değişken bölükler = vektör![kendi.ve()?];
+        sürece kendi.sözcük("or") {
+            bölükler.ekle(kendi.ve()?);
+        }
+        Tamam(eğer bölükler.uzunluk() == 1 { bölükler.sil(0) } değilse { İfade { satır, cins: İfadeTür::Veya(bölükler) } })
+    }
+
+    işlev ve(&değişken kendi) -> S<İfade> {
+        tanımla satır = kendi.satır();
+        tanımla değişken bölükler = vektör![kendi.değil()?];
+        sürece kendi.sözcük("and") {
+            bölükler.ekle(kendi.değil()?);
+        }
+        Tamam(eğer bölükler.uzunluk() == 1 { bölükler.sil(0) } değilse { İfade { satır, cins: İfadeTür::Ve(bölükler) } })
+    }
+
+    işlev değil(&değişken kendi) -> S<İfade> {
+        tanımla satır = kendi.satır();
+        eğer kendi.sözcük("not") {
+            kendi.derine()?;
+            tanımla iç = kendi.değil()?;
+            kendi.derinlik -= 1;
+            döndür Tamam(İfade { satır, cins: İfadeTür::Tekli(Tek::Değil, Kutu::yeni(iç)) });
+        }
+        kendi.kıyas()
+    }
+
+    işlev kıyas(&değişken kendi) -> S<İfade> {
+        sabit KIYASLAR: &[(&metin, Kıyas)] = &[
+            ("==", Kıyas::Eşittir), ("!=", Kıyas::Farklı), ("<", Kıyas::Küçük), (">", Kıyas::Büyük),
+            ("<=", Kıyas::KüçükEşit), (">=", Kıyas::BüyükEşit),
+        ];
+        tanımla satır = kendi.satır();
+        tanımla sol = kendi.toplam()?;
+        tanımla değişken kalanlar = Vektör::yeni();
+        sürece tanımla Var(&(_, kıyas)) = KIYASLAR.yinele().bul(|(op, _)| kendi.op_mu(op)) {
+            kendi.ilerle();
+            kalanlar.ekle((kıyas, kendi.toplam()?));
+        }
+        eğer kendi.sözcük_mü("is") || kendi.sözcük_mü("in") || kendi.sözcük_mü("not") {
+            döndür kendi.arıza(biçimle!("{} işleci desteklenmiyor", kendi.gelen()));
+        }
+        eğer tanımla PySimge::Op(op @ ("&" | "|" | "^" | "<<" | ">>" | ":=")) = kendi.bak() {
+            döndür kendi.arıza(biçimle!("`{op}` işleci desteklenmiyor"));
+        }
+        Tamam(eğer kalanlar.boş_mu() { sol } değilse { İfade { satır, cins: İfadeTür::Kıyas(Kutu::yeni(sol), kalanlar) } })
+    }
+
+    işlev toplam(&değişken kendi) -> S<İfade> {
+        tanımla değişken sol = kendi.çarpım()?;
+        döngü {
+            tanımla işlem = eşleştir kendi.bak() {
+                PySimge::Op("+") => Aritmetik::Artı,
+                PySimge::Op("-") => Aritmetik::Eksi,
+                _ => döndür Tamam(sol),
+            };
+            tanımla satır = kendi.satır();
+            kendi.ilerle();
+            tanımla sağ = kendi.çarpım()?;
+            sol = İfade { satır, cins: İfadeTür::İkili(işlem, Kutu::yeni(sol), Kutu::yeni(sağ)) };
+        }
+    }
+
+    işlev çarpım(&değişken kendi) -> S<İfade> {
+        tanımla değişken sol = kendi.tekli()?;
+        döngü {
+            tanımla işlem = eşleştir kendi.bak() {
+                PySimge::Op("*") => Aritmetik::Çarpı,
+                PySimge::Op("/") => Aritmetik::Bölü,
+                PySimge::Op("//") => Aritmetik::TamBölü,
+                PySimge::Op("%") => Aritmetik::Kalan,
+                _ => döndür Tamam(sol),
+            };
+            tanımla satır = kendi.satır();
+            kendi.ilerle();
+            tanımla sağ = kendi.tekli()?;
+            sol = İfade { satır, cins: İfadeTür::İkili(işlem, Kutu::yeni(sol), Kutu::yeni(sağ)) };
+        }
+    }
+
+    işlev tekli(&değişken kendi) -> S<İfade> {
+        tanımla satır = kendi.satır();
+        tanımla işlem = eşleştir kendi.bak() {
+            PySimge::Op("-") => Tek::Eksi,
+            PySimge::Op("+") => Tek::Artı,
+            PySimge::Op("~") => döndür kendi.arıza("`~` işleci desteklenmiyor"),
+            _ => döndür kendi.kuvvet(),
+        };
+        kendi.ilerle();
+        kendi.derine()?;
+        tanımla iç = kendi.tekli()?;
+        kendi.derinlik -= 1;
+        tanımla cins = eşleştir (işlem, iç.cins) {
+            (Tek::Eksi, İfadeTür::Tam(n)) => İfadeTür::Tam(-n),
+            (Tek::Eksi, İfadeTür::Ondalık(n)) => İfadeTür::Ondalık(-n),
+            (işlem, cins) => İfadeTür::Tekli(işlem, Kutu::yeni(İfade { satır: iç.satır, cins })),
+        };
+        Tamam(İfade { satır, cins })
+    }
+
+    işlev kuvvet(&değişken kendi) -> S<İfade> {
+        tanımla taban = kendi.birincil()?;
+        tanımla satır = kendi.satır();
+        eğer !kendi.op("**") {
+            döndür Tamam(taban);
+        }
+        kendi.derine()?;
+        tanımla üssü = kendi.tekli()?;
+        kendi.derinlik -= 1;
+        Tamam(İfade { satır, cins: İfadeTür::İkili(Aritmetik::Üs, Kutu::yeni(taban), Kutu::yeni(üssü)) })
+    }
+
+    işlev birincil(&değişken kendi) -> S<İfade> {
+        tanımla satır = kendi.satır();
+        tanımla cins = eşleştir kendi.bak().çoğalt() {
+            PySimge::Tam(n) => {
+                kendi.ilerle();
+                İfadeTür::Tam(n)
+            }
+            PySimge::Ondalık(n) => {
+                kendi.ilerle();
+                İfadeTür::Ondalık(n)
+            }
+            PySimge::Yazı(_) | PySimge::FYazı(_) => kendi.yazı()?,
+            PySimge::Op("(") => {
+                kendi.ilerle();
+                eğer kendi.op_mu(")") {
+                    döndür kendi.arıza("demetler desteklenmiyor");
+                }
+                tanımla iç = kendi.ifade()?;
+                eğer kendi.op_mu(",") {
+                    döndür kendi.arıza("demetler desteklenmiyor");
+                }
+                kendi.gerek(")")?;
+                iç.cins
+            }
+            PySimge::Op("[") => döndür kendi.arıza("listeler desteklenmiyor"),
+            PySimge::Op("{") => döndür kendi.arıza("sözlük ve kümeler desteklenmiyor"),
+            PySimge::Ad(ad) eğer ad == "True" || ad == "False" => {
+                kendi.ilerle();
+                İfadeTür::Mantık(ad == "True")
+            }
+            PySimge::Ad(ad) eğer ad == "None" => döndür kendi.arıza("`None` değeri desteklenmiyor"),
+            PySimge::Ad(_) => {
+                tanımla ad = kendi.ad()?;
+                eğer kendi.op("(") { kendi.çağrı(ad)? } değilse { İfadeTür::Ad(ad) }
+            }
+            _ => döndür kendi.arıza(biçimle!("ifade bekleniyordu, gelen: {}", kendi.gelen())),
+        };
+        eşleştir kendi.bak() {
+            PySimge::Op(".") => kendi.arıza("nitelik ve yöntemler (`x.y`) desteklenmiyor"),
+            PySimge::Op("[") => kendi.arıza("dizinleme (`x[...]`) desteklenmiyor"),
+            PySimge::Op("(") => kendi.arıza("yalnız adıyla çağrılan işlevler desteklenir"),
+            _ => Tamam(İfade { satır, cins }),
+        }
+    }
+
+    işlev çağrı(&değişken kendi, ad: Metin) -> S<İfadeTür> {
+        tanımla değişken sıralı = Vektör::yeni();
+        tanımla değişken adlı: Vektör<(Metin, İfade)> = Vektör::yeni();
+        sürece !kendi.op(")") {
+            eğer kendi.op_mu("*") || kendi.op_mu("**") {
+                döndür kendi.arıza("`*` ile açılan argümanlar desteklenmiyor");
+            }
+            tanımla anahtar = eşleştir (kendi.bak(), kendi.s.al(kendi.i + 1).eşle(|k| &k.simge)) {
+                (PySimge::Ad(a), Var(PySimge::Op("="))) => Var(a.çoğalt()),
+                _ => Yok,
+            };
+            eğer tanımla Var(anahtar) = anahtar {
+                kendi.ilerle();
+                kendi.ilerle();
+                eğer adlı.yinele().herhangi(|(a, _)| *a == anahtar) {
+                    döndür kendi.arıza(biçimle!("`{anahtar}` argümanı iki kez verilmiş"));
+                }
+                adlı.ekle((anahtar, kendi.ifade()?));
+            } değilse eğer adlı.boş_mu() {
+                sıralı.ekle(kendi.ifade()?);
+            } değilse {
+                döndür kendi.arıza("sıralı argüman, adlı argümandan sonra gelemez");
+            }
+            eğer !kendi.op(",") {
+                kendi.gerek(")")?;
+                kır;
+            }
+        }
+        Tamam(İfadeTür::Çağrı(ad, sıralı, adlı))
+    }
+
+    /// Yan yana yazılmış metinler birleşir: `"a" "b" f"{c}"`.
+    işlev yazı(&değişken kendi) -> S<İfadeTür> {
+        tanımla değişken bölükler: Vektör<İfade> = Vektör::yeni();
+        tanımla değişken düz = Metin::yeni();
+        tanımla değişken biçimli = yanlış;
+        döngü {
+            tanımla satır = kendi.satır();
+            eşleştir kendi.bak().çoğalt() {
+                PySimge::Yazı(y) => düz.metin_ekle(&y),
+                PySimge::FYazı(iç) => {
+                    biçimli = doğru;
+                    her p içinde iç {
+                        eşleştir p {
+                            FParça::Düz(y) => düz.metin_ekle(&y),
+                            FParça::Kaynak(kaynak, satır) => {
+                                eğer !düz.boş_mu() {
+                                    tanımla cins = İfadeTür::Yazı(standart::mem::al_ilk(&değişken düz));
+                                    bölükler.ekle(İfade { satır, cins });
+                                }
+                                bölükler.ekle(kendi.f_parçası(&kaynak, satır)?);
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    eğer !biçimli {
+                        döndür Tamam(İfadeTür::Yazı(düz));
+                    }
+                    eğer !düz.boş_mu() || bölükler.boş_mu() {
+                        bölükler.ekle(İfade { satır, cins: İfadeTür::Yazı(düz) });
+                    }
+                    döndür Tamam(İfadeTür::Biçimli(bölükler));
+                }
+            }
+            kendi.ilerle();
+        }
+    }
+
+    işlev f_parçası(&değişken kendi, kaynak: &metin, satır: dboy) -> S<İfade> {
+        tanımla değişken alt = Ayrıştırıcı::kur(py_simge::parçayı_ayır(kaynak, satır)?);
+        // İç içe f-string'ler de derinlik sınırına sayılır.
+        alt.derinlik = kendi.derinlik;
+        tanımla ifade = alt.ifade()?;
+        eşleştir alt.bak() {
+            PySimge::Bitti => Tamam(ifade),
+            PySimge::Op(":" | "=") => alt.arıza("f-string biçim belirteçleri (`{x:.2f}`, `{x=}`) desteklenmiyor"),
+            _ => alt.arıza(biçimle!("f-string içinde beklenmeyen {}", alt.gelen())),
+        }
+    }
+}

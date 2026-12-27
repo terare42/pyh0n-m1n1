@@ -1,0 +1,24 @@
+[package]
+name = "pm1"
+version = "0.2.0"
+edition = "2024"
+license = "BSD-3-Clause"
+default-run = "pm1"
+
+[dependencies]
+
+# Pencereli bölüm (stüdyo ve çevirici) yalnız Windows'ta derlenir.
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false }
+serde_json = "1"
+tao = { version = "0.35", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.55", default-features = false, features = ["protocol", "os-webview"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[workspace]

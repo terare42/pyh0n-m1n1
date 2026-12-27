@@ -1,0 +1,682 @@
+//! Pyh0n m1n1 kaynağını okur. `x` karakterinin anlamı `{}` içinde ve dışında farklıdır:
+//! dışarıda tekrar operatörü, içeride opcode / satır seçici.
+
+kullan sandık::sorun::Arıza;
+kullan sandık::opkod::{kendi, Opkod, Tanım};
+kullan sandık::program::*;
+kullan standart::koleksiyonlar::{Sözlük, Küme};
+
+/// Genişletilmiş verinin üst sınırı (2 MB metin). `999999999x1` belleği doldurmasın.
+sabit EN_ÇOK_BİT: dboy = 16 * 1024 * 1024;
+sabit EN_ÇOK_DERİNLİK: dboy = 90;
+/// Bit akışında `.` sınırını gösteren işaret.
+sabit SINIR: d8 = 2;
+
+tür S<T> = Sonuç<T, Arıza>;
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+sayım Simge {
+    Op(&'durağan Tanım),
+    Stdin,
+    Stdout,
+    Tam(t64),
+    Ondalık(k64),
+    Yazı(Vektör<d8>),
+    Seçici(d64),
+    Bölü,
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir)]
+yapı Konumlu {
+    simge: Simge,
+    satır: dboy,
+    sütun: dboy,
+}
+
+uygula Konumlu {
+    işlev arıza(&kendi, ileti: uygula HedefeDönüşür<Metin>) -> Arıza {
+        Arıza::konumlu(kendi.satır, kendi.sütun, ileti)
+    }
+}
+
+açık işlev çözümle(kaynak: &metin) -> S<Program> {
+    tanımla değişken o = Okur {
+        k: kaynak.trim_start_matches('\u{feff}').karakterler().biriktir(),
+        i: 0,
+        satır: 1,
+        sütun: 1,
+        program: Program::varsayılan(),
+        slot_no: Sözlük::yeni(),
+        okunan: Küme::yeni(),
+        çağrılar: Vektör::yeni(),
+        bozuk: Vektör::yeni(),
+    };
+    o.dış_mod()?;
+    o.bitir()
+}
+
+yapı Okur {
+    k: Vektör<karakter>,
+    i: dboy,
+    satır: dboy,
+    sütun: dboy,
+    program: Program,
+    slot_no: Sözlük<d64, dboy>,
+    okunan: Küme<dboy>,
+    /// (slot, satır, sütun)
+    çağrılar: Vektör<(dboy, dboy, dboy)>,
+    /// Bit sayısı 8'in katı olmayan veri satırları: (slot, hata)
+    bozuk: Vektör<(dboy, Arıza)>,
+}
+
+işlev göster(k: karakter) -> Metin {
+    eğer k.is_control() { biçimle!("U+{:04X}", k olarak d32) } değilse { biçimle!("`{k}`") }
+}
+
+uygula Okur {
+    işlev bak(&kendi) -> Seçenek<karakter> {
+        kendi.k.al(kendi.i).kopyalayarak()
+    }
+
+    işlev ilerle(&değişken kendi) {
+        eğer tanımla Var(k) = kendi.bak() {
+            kendi.i += 1;
+            eğer k == '\n' {
+                kendi.satır += 1;
+                kendi.sütun = 1;
+            } değilse {
+                kendi.sütun += 1;
+            }
+        }
+    }
+
+    işlev topla_iken(&değişken kendi, uygun: uygula İşlevÖzelliği(karakter) -> mantıksal) -> Metin {
+        tanımla değişken s = Metin::yeni();
+        sürece tanımla Var(k) = kendi.bak().süz(|&k| uygun(k)) {
+            s.ekle(k);
+            kendi.ilerle();
+        }
+        s
+    }
+
+    işlev arıza<T>(&kendi, ileti: uygula HedefeDönüşür<Metin>) -> S<T> {
+        Hata(Arıza::konumlu(kendi.satır, kendi.sütun, ileti))
+    }
+
+    işlev slot(&değişken kendi, no: d64) -> dboy {
+        *kendi.slot_no.girdi(no).yoksa_üret(|| {
+            kendi.program.slotlar.ekle(no);
+            kendi.program.slotlar.uzunluk() - 1
+        })
+    }
+
+    // ---------- {} DIŞI ----------
+
+    işlev dış_mod(&değişken kendi) -> S<()> {
+        tanımla değişken bitler: Vektör<d8> = Vektör::yeni();
+        // `0x1` gibi boş çıktı veren satır da satırdır; bu yüzden içeriğe değil buna bakılır.
+        tanımla değişken satır_açık = yanlış;
+        tanımla değişken sıradaki = 2d64;
+        tanımla değişken baş = (1, 1);
+        sürece tanımla Var(k) = kendi.bak() {
+            eğer k.is_ascii_whitespace() {
+                kendi.ilerle();
+                devam;
+            }
+            eğer !satır_açık {
+                baş = (kendi.satır, kendi.sütun);
+            }
+            eşleştir k {
+                '/' => {
+                    kendi.ilerle();
+                    kendi.satırı_kapat(sıradaki, &değişken bitler, baş)?;
+                    sıradaki += 1;
+                    satır_açık = yanlış;
+                }
+                '{' => {
+                    eğer satır_açık {
+                        kendi.satırı_kapat(sıradaki, &değişken bitler, baş)?;
+                        sıradaki += 1;
+                        satır_açık = yanlış;
+                    }
+                    tanımla gövde = kendi.blok(yanlış)?;
+                    kendi.program.gövde.genişlet(gövde);
+                }
+                _ => {
+                    tanımla başlangıç = (kendi.satır, kendi.sütun);
+                    eğer tanımla Var(adet) = kendi.veri_öğesi(&değişken bitler, 0)? {
+                        // `3x{`: önceki veri satırı `/` ile kapatılmamış olabilir.
+                        eğer satır_açık {
+                            kendi.satırı_kapat(sıradaki, &değişken bitler, baş)?;
+                            sıradaki += 1;
+                            satır_açık = yanlış;
+                        }
+                        tanımla gövde = kendi.blok(doğru)?;
+                        tanımla eylem = Eylem::Tekrar(adet, gövde);
+                        kendi.program.gövde.ekle(Deyim { satır: başlangıç.0, eylem });
+                    } değilse {
+                        satır_açık = doğru;
+                    }
+                }
+            }
+        }
+        eğer satır_açık {
+            kendi.satırı_kapat(sıradaki, &değişken bitler, baş)?;
+        }
+        Tamam(())
+    }
+
+    /// Bir bit dizisi, `.`, grup ya da tekrar okur. `adet x {` görürse adedi döndürür.
+    işlev veri_öğesi(&değişken kendi, çıktı: &değişken Vektör<d8>, derinlik: dboy) -> S<Seçenek<d64>> {
+        tanımla (satır, sütun) = (kendi.satır, kendi.sütun);
+        tanımla burada = |ileti: Metin| Arıza::konumlu(satır, sütun, ileti);
+        eşleştir kendi.bak() {
+            Var('.') => {
+                kendi.ilerle();
+                çıktı.ekle(SINIR);
+            }
+            Var('(') => çıktı.genişlet(kendi.grup(derinlik + 1)?),
+            Var('0'..='9') => {
+                tanımla rakamlar = kendi.topla_iken(|k| k.is_ascii_digit());
+                eğer kendi.bak() != Var('x') {
+                    çıktı.genişlet(ikili_oku(&rakamlar).ok_or_else(|| {
+                        burada(biçimle!(
+                            "`{rakamlar}` bit dizisi değil: 2-9 yalnız tekrar sayısında kullanılır (`{rakamlar}x1` gibi)"
+                        ))
+                    })?);
+                    döndür kendi.boyut_denetle(çıktı.uzunluk(), satır, sütun);
+                }
+                kendi.ilerle();
+                tanımla adet: d64 = rakamlar
+                    .ayrıştır()
+                    .hatayı_eşle(|_| burada(biçimle!("tekrar sayısı çok büyük: {rakamlar}")))?;
+                tanımla hedef = eşleştir kendi.bak() {
+                    Var('{') eğer derinlik == 0 => döndür Tamam(Var(adet)),
+                    Var('{') => döndür kendi.arıza("`(...)` grubunun içinde `{}` bloğu olamaz"),
+                    Var('(') => kendi.grup(derinlik + 1)?,
+                    Var('0'..='9') => {
+                        tanımla hedef = kendi.topla_iken(|k| k.is_ascii_digit());
+                        eğer kendi.bak() == Var('x') {
+                            döndür Hata(burada(biçimle!(
+                                "`{adet}x{hedef}x...` belirsiz: iç içe tekrar için parantez kullan, örnek `3x(3x101)`"
+                            )));
+                        }
+                        ikili_oku(&hedef).ok_or_else(|| {
+                            burada(biçimle!("tekrar hedefi yalnız 0 ve 1 içerebilir: `{hedef}`"))
+                        })?
+                    }
+                    _ => döndür kendi.arıza("`x` tekrar operatöründen sonra bit dizisi, `(` ya da `{` gelmeli"),
+                };
+                tanımla boy = dboy::try_from(adet)
+                    .ok()
+                    .sonra(|a| a.denetimli_çarp(hedef.uzunluk()))
+                    .sonra(|b| b.denetimli_topla(çıktı.uzunluk()))
+                    .aç_yoksa(dboy::MAX);
+                kendi.boyut_denetle(boy, satır, sütun)?;
+                eğer !hedef.boş_mu() {
+                    her _ içinde 0..adet {
+                        çıktı.extend_from_slice(&hedef);
+                    }
+                }
+            }
+            Var('x') => döndür kendi.arıza("`x` tekrar operatöründen önce sayı gelmeli, örnek `3x101`"),
+            Var(')') => döndür kendi.arıza("açılmamış `)`"),
+            Var('}') => döndür kendi.arıza("açılmamış `}`"),
+            Var(k) => döndür kendi.arıza(biçimle!("`{{}}` dışında geçersiz karakter: {}", göster(k))),
+            Yok => döndür kendi.arıza("dosya beklenmedik yerde bitti"),
+        }
+        Tamam(Yok)
+    }
+
+    işlev boyut_denetle(&kendi, boy: dboy, satır: dboy, sütun: dboy) -> S<Seçenek<d64>> {
+        eğer boy > EN_ÇOK_BİT {
+            döndür Hata(Arıza::konumlu(
+                satır,
+                sütun,
+                biçimle!("genişletilmiş veri çok büyük (en çok {EN_ÇOK_BİT} bit)"),
+            ));
+        }
+        Tamam(Yok)
+    }
+
+    işlev grup(&değişken kendi, derinlik: dboy) -> S<Vektör<d8>> {
+        tanımla (satır, sütun) = (kendi.satır, kendi.sütun);
+        eğer derinlik > EN_ÇOK_DERİNLİK {
+            döndür kendi.arıza(biçimle!("parantezler çok derin (en çok {EN_ÇOK_DERİNLİK})"));
+        }
+        kendi.ilerle();
+        tanımla değişken iç = Vektör::yeni();
+        döngü {
+            eşleştir kendi.bak() {
+                Var(')') => {
+                    kendi.ilerle();
+                    döndür Tamam(iç);
+                }
+                Var(k) eğer k.is_ascii_whitespace() => kendi.ilerle(),
+                Var(k @ ('/' | '{')) => {
+                    döndür kendi.arıza(biçimle!("`(...)` grubunun içinde `{k}` olamaz"));
+                }
+                Var(_) => {
+                    kendi.veri_öğesi(&değişken iç, derinlik)?;
+                }
+                Yok => döndür Hata(Arıza::konumlu(satır, sütun, "kapatılmamış `(`")),
+            }
+        }
+    }
+
+    işlev satırı_kapat(&değişken kendi, no: d64, bitler: &değişken Vektör<d8>, baş: (dboy, dboy)) -> S<()> {
+        tanımla bitler = standart::mem::al_ilk(bitler);
+        tanımla slot = kendi.slot(no);
+        tanımla değişken bayt_dizisi = Vektör::kapasiteyle(bitler.uzunluk() / 8);
+        her (i, parça) içinde bitler.böl(|&b| b == SINIR).numarala() {
+            eğer parça.uzunluk() % 8 != 0 {
+                tanımla ileti = biçimle!(
+                    "veri satırı {no} karakter olarak okunamaz: {}. parça {} bit, 8'in katı değil",
+                    i + 1,
+                    parça.uzunluk()
+                );
+                kendi.bozuk.ekle((slot, Arıza::konumlu(baş.0, baş.1, ileti)));
+                döndür Tamam(());
+            }
+            bayt_dizisi.genişlet(parça.parçalar(8).eşle(|s| s.yinele().katla(0d8, |b, x| b << 1 | x)));
+        }
+        kendi.program.veri.ekle((slot, bayt_dizisi));
+        Tamam(())
+    }
+
+    // ---------- {} İÇİ ----------
+
+    işlev simgeler(&değişken kendi) -> S<Vektör<Konumlu>> {
+        tanımla aç_kısayı = (kendi.satır, kendi.sütun);
+        kendi.ilerle();
+        tanımla değişken liste: Vektör<Konumlu> = Vektör::yeni();
+        tanımla değişken ayrıldı = doğru;
+        döngü {
+            tanımla (satır, sütun) = (kendi.satır, kendi.sütun);
+            tanımla burada = |ileti: Metin| Arıza::konumlu(satır, sütun, ileti);
+            tanımla Var(k) = kendi.bak() değilse {
+                döndür Hata(Arıza::konumlu(aç_kısayı.0, aç_kısayı.1, "kapatılmamış `{`"));
+            };
+            eğer k == '}' {
+                kendi.ilerle();
+                döndür Tamam(liste);
+            }
+            eğer k.is_ascii_whitespace() || k == '.' {
+                kendi.ilerle();
+                ayrıldı = doğru;
+                devam;
+            }
+            eğer k == '/' {
+                kendi.ilerle();
+                liste.ekle(Konumlu { simge: Simge::Bölü, satır, sütun });
+                ayrıldı = doğru;
+                devam;
+            }
+            eğer !ayrıldı && !eşleşir_mi!(liste.son(), Var(Konumlu { simge: Simge::Op(_), .. })) {
+                döndür Hata(burada("iki öğe arasında ayırıcı gerekli (`.`, boşluk ya da `/`)".içine()));
+            }
+            ayrıldı = yanlış;
+            tanımla simge = eşleştir k {
+                'x' => {
+                    tanımla adet = kendi.topla_iken(|k| k == 'x').uzunluk();
+                    eşleştir adet {
+                        1 => {
+                            döndür Hata(burada(
+                                "tek `x` yalnız satır seçicinin içinde rakam ayırıcı olabilir".içine(),
+                            ));
+                        }
+                        2 => kendi.seçici(satır, sütun)?,
+                        n => Simge::Op(opkod::adetten(n).ok_or_else(|| {
+                            burada(biçimle!("{n} tane `x`: böyle bir opcode yok"))
+                        })?),
+                    }
+                }
+                '0' | '1' => {
+                    tanımla bitler = kendi.topla_iken(|k| k == '0' || k == '1');
+                    eşleştir (bitler.metin_olarak(), bitler.uzunluk()) {
+                        ("0", _) => Simge::Stdin,
+                        ("1", _) => Simge::Stdout,
+                        (_, n) eğer n % 8 == 0 => {
+                            tanımla bit = ikili_oku(&bitler).aç_yoksa_varsayılan();
+                            Simge::Yazı(
+                                bit.parçalar(8).eşle(|s| s.yinele().katla(0d8, |b, x| b << 1 | x)).biriktir(),
+                            )
+                        }
+                        (_, n) => {
+                            döndür Hata(burada(biçimle!(
+                                "sözdizimi hatası: {n} bitlik dizi; uzunluk 1 ya da 8'in katı olmalı"
+                            )));
+                        }
+                    }
+                }
+                '[' => {
+                    kendi.ilerle();
+                    tanımla iç = kendi.bak();
+                    kendi.ilerle();
+                    tanımla kapanış = kendi.bak();
+                    eşleştir (iç, kapanış) {
+                        (Var(b @ ('0' | '1')), Var(']')) => {
+                            kendi.ilerle();
+                            Simge::Tam((b == '1') olarak t64)
+                        }
+                        _ => döndür Hata(burada("`[0]` ya da `[1]` bekleniyordu".içine())),
+                    }
+                }
+                '*' => {
+                    kendi.ilerle();
+                    tanımla yazı = kendi.topla_iken(|k| k.is_ascii_digit() || k == '-' || k == '.');
+                    eğer kendi.bak() != Var('*') {
+                        döndür Hata(burada("sayı `*23*` biçiminde yazılır ve `*` ile kapanır".içine()));
+                    }
+                    kendi.ilerle();
+                    sayı_simgesi(&yazı).hatayı_eşle(burada)?
+                }
+                '{' => döndür Hata(burada("iç içe `{}` v1.0'da yok; IF / WHILE / END kullan".içine())),
+                k => döndür Hata(burada(biçimle!("`{{}}` içinde geçersiz karakter: {}", göster(k)))),
+            };
+            liste.ekle(Konumlu { simge, satır, sütun });
+        }
+    }
+
+    /// `xx` okundu; kalan `<8bit>x<8bit>...xx` kısmını okur.
+    işlev seçici(&değişken kendi, satır: dboy, sütun: dboy) -> S<Simge> {
+        tanımla burada = |ileti: Metin| Arıza::konumlu(satır, sütun, ileti);
+        tanımla değişken no: d64 = 0;
+        döngü {
+            tanımla bitler = kendi.topla_iken(|k| k == '0' || k == '1');
+            tanımla rakam = (bitler.uzunluk() == 8)
+                .then(|| d8::from_str_radix(&bitler, 2).ok())
+                .düzleştir()
+                .süz(d8::is_ascii_digit)
+                .ok_or_else(|| {
+                    burada(biçimle!(
+                        "satır seçicide 8 bitlik rakam şifresi bekleniyordu (00110000-00111001), gelen: `{bitler}`"
+                    ))
+                })?;
+            no = no
+                .denetimli_çarp(10)
+                .sonra(|n| n.denetimli_topla((rakam - b'0') olarak d64))
+                .süz(|&n| n <= d32::MAX olarak d64)
+                .ok_or_else(|| burada("satır numarası çok büyük".içine()))?;
+            eşleştir kendi.topla_iken(|k| k == 'x').uzunluk() {
+                1 => {}
+                2 => {
+                    döndür Tamam(eşleştir no {
+                        0 => Simge::Stdin,
+                        1 => Simge::Stdout,
+                        n => Simge::Seçici(n),
+                    });
+                }
+                0 => döndür Hata(burada("satır seçici `xx` ile kapanmalı".içine())),
+                n => {
+                    döndür Hata(burada(biçimle!(
+                        "satır seçici tam iki `x` ile kapanmalı, {n} tane var (ardından opcode geliyorsa araya ayırıcı koy)"
+                    )));
+                }
+            }
+        }
+    }
+
+    işlev blok(&değişken kendi, tekrarda: mantıksal) -> S<Vektör<Deyim>> {
+        tanımla simgeler = kendi.simgeler()?;
+        tanımla değişken yığın: Vektör<Çerçeve> = vektör![Çerçeve::kur(Açan::Kök, 0)];
+        tanımla değişken i = 0;
+        sürece i < simgeler.uzunluk() {
+            tanımla baş = &simgeler[i];
+            i += 1;
+            tanımla tanım = eşleştir &baş.simge {
+                Simge::Bölü => devam,
+                Simge::Op(t) => *t,
+                _ => döndür Hata(baş.arıza("ifade bir opcode (3 ya da daha çok `x`) ile başlamalı")),
+            };
+            tanımla ilk_arg = i;
+            sürece i < simgeler.uzunluk() && !eşleşir_mi!(simgeler[i].simge, Simge::Op(_) | Simge::Bölü) {
+                i += 1;
+            }
+            eğer tanım.kod == Opkod::Nop {
+                devam;
+            }
+            tanımla verilenler = argümanları_ayır(tanım, baş, &simgeler[ilk_arg..i])?;
+            kendi.deyim(tanım.kod, baş, &verilenler, &değişken yığın, tekrarda)?;
+        }
+        tanımla bitim = yığın.çıkar().aç_mesajla("kök çerçeve hep var");
+        eşleştir bitim.açan {
+            Açan::Kök => Tamam(bitim.gövde),
+            açan => Hata(Arıza::konumlu(bitim.satır, 0, biçimle!("{} bloğu END ile kapatılmamış", açan.adı()))),
+        }
+    }
+
+    işlev deyim(
+        &değişken kendi,
+        kod: Opkod,
+        baş: &Konumlu,
+        arg: &[Konumlu],
+        yığın: &değişken Vektör<Çerçeve>,
+        tekrarda: mantıksal,
+    ) -> S<()> {
+        tanımla ikili = |t| Var(t);
+        tanımla ikili_tür = eşleştir kod {
+            Opkod::Toplanabilir => ikili(İkiliTür::Artı),
+            Opkod::Çıkarılabilir => ikili(İkiliTür::Eksi),
+            Opkod::Çarpılabilir => ikili(İkiliTür::Çarpı),
+            Opkod::Div => ikili(İkiliTür::Bölü),
+            Opkod::Mod => ikili(İkiliTür::Kalan),
+            Opkod::IDiv => ikili(İkiliTür::TamBölü),
+            Opkod::Eşit => ikili(İkiliTür::Eş),
+            Opkod::Lt => ikili(İkiliTür::Küçük),
+            Opkod::Gt => ikili(İkiliTür::Büyük),
+            Opkod::Cat => ikili(İkiliTür::Yapıştır),
+            _ => Yok,
+        };
+        tanımla eylem = eşleştir kod {
+            Opkod::Print => Eylem::Yazdır(kendi.kaynak(&arg[0])?),
+            Opkod::Input => Eylem::Oku(kendi.hedef(&arg[0])?),
+            Opkod::Set => Eylem::Tekli(TekliTür::Aktar, kendi.hedef(&arg[0])?, kendi.kaynak(&arg[1])?),
+            Opkod::Load => {
+                tanımla h = kendi.hedef(&arg[0])?;
+                tanımla k = kendi.kaynak(&arg[1])?;
+                eğer !eşleşir_mi!(k, İşlenen::Slot(_) | İşlenen::Stdin) {
+                    döndür Hata(arg[1].arıza("LOAD kaynağı bir satır olmalı; sabit değer için SET kullan"));
+                }
+                Eylem::Tekli(TekliTür::Aktar, h, k)
+            }
+            Opkod::Len => Eylem::Tekli(TekliTür::Boy, kendi.hedef(&arg[0])?, kendi.kaynak(&arg[1])?),
+            Opkod::Int => Eylem::Tekli(TekliTür::Tamsayı, kendi.hedef(&arg[0])?, kendi.kaynak(&arg[1])?),
+            Opkod::If | Opkod::While => {
+                eğer yığın.uzunluk() > EN_ÇOK_DERİNLİK {
+                    döndür Hata(baş.arıza(biçimle!("bloklar çok derin (en çok {EN_ÇOK_DERİNLİK})")));
+                }
+                tanımla koşulu = kendi.kaynak(&arg[0])?;
+                tanımla açan = eğer kod == Opkod::If { Açan::Eğer(koşulu, Yok) } değilse { Açan::Sürece(koşulu) };
+                yığın.ekle(Çerçeve::kur(açan, baş.satır));
+                döndür Tamam(());
+            }
+            Opkod::Else => {
+                tanımla ç = yığın.last_mut().aç_mesajla("kök çerçeve hep var");
+                eşleştir &değişken ç.açan {
+                    Açan::Eğer(_, doğruysa @ Yok) => {
+                        *doğruysa = Var(standart::mem::al_ilk(&değişken ç.gövde));
+                        döndür Tamam(());
+                    }
+                    _ => döndür Hata(baş.arıza("ELSE için açık bir IF yok")),
+                }
+            }
+            Opkod::Func => {
+                eğer yığın.uzunluk() > 1 || tekrarda {
+                    döndür Hata(baş.arıza("FUNC başka bir bloğun ya da tekrarın içinde tanımlanamaz"));
+                }
+                tanımla slot = kendi.kimlik(&arg[0])?;
+                eğer kendi.program.işlevler.yinele().herhangi(|f| f.slot == slot) {
+                    döndür Hata(baş.arıza("bu kimlikle bir FUNC zaten var"));
+                }
+                yığın.ekle(Çerçeve::kur(Açan::İşlev(slot), baş.satır));
+                döndür Tamam(());
+            }
+            Opkod::End => {
+                eğer yığın.uzunluk() == 1 {
+                    döndür Hata(baş.arıza("END için açık blok yok"));
+                }
+                tanımla ç = yığın.çıkar().aç_mesajla("uzunluk denetlendi");
+                tanımla eylem = eşleştir ç.açan {
+                    Açan::Eğer(k, Yok) => Eylem::Eğer(k, ç.gövde, Vektör::yeni()),
+                    Açan::Eğer(k, Var(d)) => Eylem::Eğer(k, d, ç.gövde),
+                    Açan::Sürece(k) => Eylem::Sürece(k, ç.gövde),
+                    Açan::İşlev(slot) => {
+                        kendi.program.işlevler.ekle(İşlev { slot, gövde: ç.gövde });
+                        döndür Tamam(());
+                    }
+                    Açan::Kök => ulaşılmaz!("kök çerçeve yukarıda elendi"),
+                };
+                yığın.last_mut().aç_mesajla("kök çerçeve hep var").gövde.ekle(Deyim { satır: ç.satır, eylem });
+                döndür Tamam(());
+            }
+            Opkod::Call => {
+                tanımla slot = kendi.kimlik(&arg[0])?;
+                kendi.çağrılar.ekle((slot, baş.satır, baş.sütun));
+                Eylem::Çağır(slot)
+            }
+            Opkod::Return => {
+                tanımla Var(slot) = yığın.yinele().find_map(|ç| eşleştir ç.açan {
+                    Açan::İşlev(s) => Var(s),
+                    _ => Yok,
+                }) değilse {
+                    döndür Hata(baş.arıza("RETURN yalnız FUNC içinde kullanılır"));
+                };
+                Eylem::Döndür(slot, arg.ilk().eşle(|a| kendi.kaynak(a)).transpose()?)
+            }
+            _ => {
+                tanımla cins = ikili_tür.aç_mesajla("kalan bütün opcode'lar iki işlenenli");
+                Eylem::İkili(cins, kendi.hedef(&arg[0])?, kendi.kaynak(&arg[1])?, kendi.kaynak(&arg[2])?)
+            }
+        };
+        yığın.last_mut().aç_mesajla("kök çerçeve hep var").gövde.ekle(Deyim { satır: baş.satır, eylem });
+        Tamam(())
+    }
+
+    işlev kaynak(&değişken kendi, k: &Konumlu) -> S<İşlenen> {
+        Tamam(eşleştir &k.simge {
+            Simge::Stdin => İşlenen::Stdin,
+            Simge::Tam(n) => İşlenen::Tam(*n),
+            Simge::Ondalık(n) => İşlenen::Ondalık(*n),
+            Simge::Yazı(y) => İşlenen::Yazı(y.çoğalt()),
+            Simge::Seçici(no) => {
+                tanımla slot = kendi.slot(*no);
+                kendi.okunan.yerleştir(slot);
+                İşlenen::Slot(slot)
+            }
+            Simge::Stdout => döndür Hata(k.arıza("satır 1 çıktıdır, okunamaz (sayı için `[1]` ya da `*1*` yaz)")),
+            Simge::Op(_) | Simge::Bölü => döndür Hata(k.arıza("değer bekleniyordu")),
+        })
+    }
+
+    işlev hedef(&değişken kendi, k: &Konumlu) -> S<Hedef> {
+        eşleştir k.simge {
+            Simge::Stdout => Tamam(Hedef::Stdout),
+            Simge::Seçici(no) => Tamam(Hedef::Slot(kendi.slot(no))),
+            Simge::Stdin => Hata(k.arıza("satır 0 girdidir, üzerine yazılamaz")),
+            _ => Hata(k.arıza("hedef bir satır seçici (`xx...xx`) ya da `1` olmalı")),
+        }
+    }
+
+    işlev kimlik(&değişken kendi, k: &Konumlu) -> S<dboy> {
+        eşleştir k.simge {
+            Simge::Seçici(no) => Tamam(kendi.slot(no)),
+            _ => Hata(k.arıza("işlev kimliği 2 ya da daha büyük bir satır seçici (`xx...xx`) olmalı")),
+        }
+    }
+
+    işlev bitir(değişken kendi) -> S<Program> {
+        her (slot, satır, sütun) içinde &kendi.çağrılar {
+            eğer !kendi.program.işlevler.yinele().herhangi(|f| f.slot == *slot) {
+                tanımla no = kendi.program.slotlar[*slot];
+                döndür Hata(Arıza::konumlu(*satır, *sütun, biçimle!("{no} kimlikli FUNC tanımlanmamış")));
+            }
+        }
+        her (slot, arıza) içinde kendi.bozuk {
+            eğer kendi.okunan.içerir(&slot) {
+                döndür Hata(arıza);
+            }
+            kendi.program.uyarılar.ekle(biçimle!("satır {}: {}", arıza.satır, arıza.ileti));
+        }
+        Tamam(kendi.program)
+    }
+}
+
+sayım Açan {
+    Kök,
+    /// Koşul ve (ELSE görüldüyse) IF gövdesi.
+    Eğer(İşlenen, Seçenek<Vektör<Deyim>>),
+    Sürece(İşlenen),
+    İşlev(dboy),
+}
+
+uygula Açan {
+    işlev adı(&kendi) -> &'durağan metin {
+        eşleştir kendi {
+            Açan::Kök => "{}",
+            Açan::Eğer(..) => "IF",
+            Açan::Sürece(_) => "WHILE",
+            Açan::İşlev(_) => "FUNC",
+        }
+    }
+}
+
+yapı Çerçeve {
+    açan: Açan,
+    satır: dboy,
+    gövde: Vektör<Deyim>,
+}
+
+uygula Çerçeve {
+    işlev kur(açan: Açan, satır: dboy) -> Kendi {
+        Çerçeve { açan, satır, gövde: Vektör::yeni() }
+    }
+}
+
+/// `.` ya da boşlukla ayrılmış karakterler tek metin de olabilir, ayrı argüman da.
+/// Sayı opcode'un istediğine uyuyorsa ayrı sayılır; uymuyorsa yan yana metinler birleştirilir.
+işlev argümanları_ayır(tanım: &Tanım, baş: &Konumlu, ham: &[Konumlu]) -> S<Vektör<Konumlu>> {
+    tanımla uygun = |n: dboy| (tanım.en_az..=tanım.en_çok).içerir(&n);
+    eğer uygun(ham.uzunluk()) {
+        döndür Tamam(ham.to_vec());
+    }
+    tanımla değişken birleşik: Vektör<Konumlu> = Vektör::yeni();
+    her a içinde ham {
+        eğer tanımla (Simge::Yazı(kur), Var(Konumlu { simge: Simge::Yazı(önceki), .. })) =
+            (&a.simge, birleşik.last_mut())
+        {
+            önceki.extend_from_slice(kur);
+        } değilse {
+            birleşik.ekle(a.çoğalt());
+        }
+    }
+    eğer uygun(birleşik.uzunluk()) {
+        döndür Tamam(birleşik);
+    }
+    eğer birleşik.uzunluk() < tanım.en_az && ham.uzunluk() > tanım.en_çok {
+        döndür Hata(baş.arıza(biçimle!(
+            "{}: metinlerin nerede bittiği belirsiz; her metnin bitlerini bitişik yaz",
+            tanım.ad
+        )));
+    }
+    Hata(baş.arıza(biçimle!("{} {} argüman ister, {} verildi", tanım.ad, tanım.en_çok, birleşik.uzunluk())))
+}
+
+işlev ikili_oku(yazı: &metin) -> Seçenek<Vektör<d8>> {
+    yazı.baytlar().eşle(|b| eşleşir_mi!(b, b'0' | b'1').then(|| b - b'0')).biriktir()
+}
+
+işlev sayı_simgesi(yazı: &metin) -> Sonuç<Simge, Metin> {
+    tanımla rakamlar = yazı.öneki_ayır('-').aç_yoksa(yazı);
+    tanımla hepsi_rakam = |s: &metin| !s.boş_mu() && s.baytlar().hepsi(|b| b.is_ascii_digit());
+    eşleştir rakamlar.bir_kez_böl('.') {
+        Yok eğer hepsi_rakam(rakamlar) => {
+            yazı.ayrıştır().eşle(Simge::Tam).hatayı_eşle(|_| biçimle!("sayı 64 bite sığmıyor: {yazı}"))
+        }
+        Var((tam, kesir)) eğer hepsi_rakam(tam) && hepsi_rakam(kesir) => {
+            tanımla n: k64 = yazı.ayrıştır().hatayı_eşle(|_| biçimle!("geçersiz sayı: {yazı}"))?;
+            eğer n.is_finite() { Tamam(Simge::Ondalık(n)) } değilse { Hata("ondalık sayı çok büyük".içine()) }
+        }
+        _ => Hata(biçimle!("geçersiz sayı: `*{yazı}*`")),
+    }
+}

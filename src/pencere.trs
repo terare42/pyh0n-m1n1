@@ -1,0 +1,177 @@
+//! Stüdyo ve çeviricinin penceresi: tao (pencere) + WebView2 (arayüz).
+//! Arayüz `src/arayuz` içindedir ve programa gömülür; ağa bağlanmaz.
+
+kullan sandık::istek::{kendi, Ortak};
+kullan standart::ödünç_al::YazıncaKopyala;
+kullan standart::path::{Yol, YolTamponu};
+kullan standart::eşzaman::AtomikPaylaşımlı;
+kullan tao::dpi::LogicalSize;
+kullan tao::event::{Event, WindowEvent};
+kullan tao::event_loop::{ControlFlow, EventLoopBuilder};
+kullan tao::platform::kayan_pencereler::{IconExtWindows, WindowExtWindows};
+kullan tao::window::{Icon, Theme, WindowBuilder};
+kullan wry::http::Response;
+kullan wry::{DragDropEvent, NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+
+#[türet(HataAyıklama, Çoğaltılabilir, Kopya, KısmiEşit, Eşit)]
+açık sayım Uygulama {
+    Stüdyo,
+    Çevirici,
+}
+
+/// Çalışan iş parçacıklarından pencereye gelenler.
+açık sayım Olay {
+    Betik(Metin),
+    Kapat,
+}
+
+sabit STÜDYO: &metin = metin_dahil_et!("arayuz/studyo.html");
+sabit STÜDYO_JS: &metin = metin_dahil_et!("arayuz/studyo.js");
+sabit ÇEVİRİCİ: &metin = metin_dahil_et!("arayuz/cevirici.html");
+sabit ÇEVİRİCİ_JS: &metin = metin_dahil_et!("arayuz/cevirici.js");
+sabit ORTAK_JS: &metin = metin_dahil_et!("arayuz/ortak.js");
+sabit ORTAK_CSS: &metin = metin_dahil_et!("arayuz/ortak.css");
+
+/// Yalnız gömülü dosyalar yüklenir; açılan bir belgenin içeriği betik olarak çalışamaz.
+sabit GÜVENLİK: &metin = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+                        img-src data:; base-uri 'none'; form-action 'none'";
+
+#[link(name = "kernel32")]
+güvensiz harici "system" {
+    işlev GetConsoleWindow() -> *değişken standart::ffi::c_void;
+}
+
+/// Uçbirimden açılınca pencere uçbirimi meşgul etmesin: konsolsuz bir kopya başlatılıp çıkılır.
+açık işlev konsoldan_ayrıl(dosya: Seçenek<&Yol>) -> Sonuç<(), Metin> {
+    kullan standart::os::kayan_pencereler::süreç::CommandExt;
+    kullan standart::süreç::{Komut, Stdio};
+    sabit AYRIK: d32 = 0x0000_0008;
+    // SAFETY: argümanı yok, yalnız bir pencere tutamacı ya da boş döndürür.
+    tanımla konsol_var = !güvensiz { GetConsoleWindow() }.is_null();
+    eğer !konsol_var || standart::ortam::var_os("PM1_AYRIK").var_mı() {
+        döndür Tamam(());
+    }
+    tanımla program = standart::ortam::current_exe().hatayı_eşle(|e| biçimle!("program yolu bulunamadı: {e}"))?;
+    tanımla değişken komut = Komut::yeni(program);
+    komut.arg("studyo").ortam("PM1_AYRIK", "1").creation_flags(AYRIK);
+    eğer tanımla Var(yol) = dosya {
+        komut.arg(yol);
+    }
+    komut.standart_giriş(Stdio::null()).standart_çıkış(Stdio::null()).stderr(Stdio::null());
+    komut.başlat().hatayı_eşle(|e| biçimle!("stüdyo başlatılamadı: {e}"))?;
+    standart::süreç::çık(0)
+}
+
+/// Pencereyi açar. Açılamazsa konsol olmayabileceği için neden bir iletiyle de gösterilir.
+açık işlev r#aç(uygulama: Uygulama, dosya: Seçenek<YolTamponu>) -> Sonuç<(), Metin> {
+    tanımla sonuç = pencereyi_kur(uygulama, dosya);
+    eğer tanımla Hata(ileti) = &sonuç {
+        rfd::MessageDialog::yeni()
+            .set_level(rfd::MessageLevel::HataÖzelliği)
+            .set_title("Pyh0n m1n1")
+            .set_description(ileti)
+            .show();
+    }
+    sonuç
+}
+
+işlev dosya_ver(uygulama: Uygulama, yol: &metin) -> Response<YazıncaKopyala<'durağan, [d8]>> {
+    tanımla (r#tür, içerik) = eşleştir (yol, uygulama) {
+        ("/", Uygulama::Stüdyo) => ("text/html", STÜDYO),
+        ("/", Uygulama::Çevirici) => ("text/html", ÇEVİRİCİ),
+        ("/studyo.js", _) => ("text/javascript", STÜDYO_JS),
+        ("/cevirici.js", _) => ("text/javascript", ÇEVİRİCİ_JS),
+        ("/ortak.js", _) => ("text/javascript", ORTAK_JS),
+        ("/ortak.css", _) => ("text/css", ORTAK_CSS),
+        _ => ("text/plain", ""),
+    };
+    tanımla değişken yanıt = Response::yeni(YazıncaKopyala::Borrowed(içerik.bayt_olarak()));
+    eğer içerik.boş_mu() {
+        *yanıt.status_mut() = wry::http::StatusCode::NOT_FOUND;
+    }
+    tanımla başlıklar = yanıt.headers_mut();
+    eğer tanımla Tamam(değer) = biçimle!("{r#tür}; charset=utf-8").ayrıştır() {
+        başlıklar.yerleştir("Content-Type", değer);
+    }
+    eğer tanımla Tamam(değer) = GÜVENLİK.ayrıştır() {
+        başlıklar.yerleştir("Content-Security-Policy", değer);
+    }
+    yanıt
+}
+
+/// WebView2'nin veri klasörü; exe'nin yanına klasör açılmasın.
+işlev veri_klasörü(uygulama: Uygulama) -> YolTamponu {
+    tanımla kök = standart::ortam::var_os("LOCALAPPDATA").map_or_else(standart::ortam::temp_dir, YolTamponu::kaynaktan);
+    kök.birleştir("Pyh0n m1n1").birleştir(eğer uygulama == Uygulama::Stüdyo { "studyo" } değilse { "cevirici" })
+}
+
+işlev pencereyi_kur(uygulama: Uygulama, dosya: Seçenek<YolTamponu>) -> Sonuç<(), Metin> {
+    tanımla (başlık, boyut) = eşleştir uygulama {
+        Uygulama::Stüdyo => ("Pyh0n m1n1 Stüdyo", LogicalSize::yeni(1360.0, 840.0)),
+        Uygulama::Çevirici => ("Pyh0n m1n1 Çevirici", LogicalSize::yeni(1180.0, 720.0)),
+    };
+    tanımla r#döngü = EventLoopBuilder::<Olay>::with_user_event().build();
+    tanımla pencere = WindowBuilder::yeni()
+        .with_title(başlık)
+        .with_inner_size(boyut)
+        .with_min_inner_size(LogicalSize::yeni(760.0, 480.0))
+        .with_theme(Var(Theme::Dark))
+        .with_background_color((15, 23, 42, 255))
+        .with_window_icon(Icon::from_resource(1, Yok).ok())
+        .build(&r#döngü)
+        .hatayı_eşle(|e| biçimle!("pencere açılamadı: {e}"))?;
+
+    tanımla ortak = AtomikPaylaşımlı::yeni(Ortak::kur(uygulama, dosya, r#döngü.create_proxy(), pencere.hwnd() olarak tboy));
+    tanımla (gelen, bırakılan) = (ortak.çoğalt(), ortak.çoğalt());
+    tanımla değişken bağlam = WebContext::yeni(Var(veri_klasörü(uygulama)));
+    tanımla görünüm = WebViewBuilder::new_with_web_context(&değişken bağlam)
+        .with_custom_protocol("pm1".içine(), taşı |_, istek| dosya_ver(uygulama, istek.uri().path()))
+        .with_url("pm1://localhost/")
+        .with_background_color((15, 23, 42, 255))
+        .with_browser_accelerator_keys(yanlış)
+        .with_default_context_menus(doğru)
+        .with_navigation_handler(|adres| {
+            adres.ile_başlar("pm1://localhost") || adres.ile_başlar("http://pm1.localhost")
+        })
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_ipc_handler(taşı |ileti| istek::karşıla(&gelen, ileti.into_body()))
+        .with_drag_drop_handler(taşı |olay| {
+            eğer tanımla DragDropEvent::Bırakılabilir { paths, .. } = olay {
+                istek::bırakıldı(&bırakılan, paths);
+            }
+            doğru
+        })
+        .build(&pencere)
+        .hatayı_eşle(|e| {
+            biçimle!(
+                "Arayüz açılamadı: {e}\n\nMicrosoft Edge WebView2 Runtime kurulu olmalı \
+                 (Windows 11'de hazır gelir)."
+            )
+        })?;
+
+    r#döngü.run(taşı |olay, _, akış| {
+        *akış = ControlFlow::Wait;
+        eşleştir olay {
+            Event::UserEvent(Olay::Betik(betik)) => {
+                tanımla _ = görünüm.evaluate_script(&betik);
+            }
+            Event::UserEvent(Olay::Kapat) => {
+                ortak.durdur();
+                *akış = ControlFlow::Exit;
+            }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                // Arayüz kaydedilmemiş dosyaları sorar; yanıt vermiyorsa ikinci basışta kapanır.
+                eğer ortak.kapatma_soruldu() {
+                    tanımla _ = görünüm.evaluate_script("window.kapatmaIstendi && kapatmaIstendi()");
+                } değilse {
+                    ortak.durdur();
+                    *akış = ControlFlow::Exit;
+                }
+            }
+            Event::WindowEvent { event: WindowEvent::Focused(doğru), .. } => {
+                tanımla _ = görünüm.focus();
+            }
+            _ => {}
+        }
+    })
+}

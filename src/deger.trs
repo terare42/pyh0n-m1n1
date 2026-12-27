@@ -1,0 +1,336 @@
+//! Çalışma zamanı değerleri ve işlemleri. `calisma_zamani.c` aynı kuralları C'de uygular;
+//! burada yapılan her değişiklik orada da yapılmalıdır (`araclar/karsilastir.py` ikisini karşılaştırır).
+
+kullan sandık::harf_tablosu;
+kullan standart::karşılaştır::Sıralama;
+kullan standart::rc::Paylaşımlı;
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+açık sayım Değer {
+    Tam(t64),
+    Ondalık(k64),
+    Yazı(Paylaşımlı<Vektör<d8>>),
+}
+
+tür S = Sonuç<Değer, Metin>;
+
+sayım Çift {
+    Tam(t64, t64),
+    Ondalık(k64, k64),
+}
+
+sabit TAŞMA: &metin = "tamsayı 64 bite sığmıyor";
+sabit SIFIR: &metin = "sıfıra bölme";
+
+uygula Değer {
+    açık işlev yazıdan(bayt_dizisi: Vektör<d8>) -> Kendi {
+        Değer::Yazı(Paylaşımlı::yeni(bayt_dizisi))
+    }
+
+    açık işlev doğru_mu(&kendi) -> mantıksal {
+        eşleştir kendi {
+            Değer::Tam(n) => *n != 0,
+            Değer::Ondalık(n) => *n != 0.0,
+            Değer::Yazı(y) => !y.boş_mu(),
+        }
+    }
+
+    /// Metin biçimi; sayılar Python'un `str()` çıktısıyla aynı yazılır.
+    açık işlev baytları(&kendi) -> Paylaşımlı<Vektör<d8>> {
+        eşleştir kendi {
+            Değer::Tam(n) => Paylaşımlı::yeni(n.metne().into_bytes()),
+            Değer::Ondalık(n) => Paylaşımlı::yeni(ondalık_yaz(*n).into_bytes()),
+            Değer::Yazı(y) => y.çoğalt(),
+        }
+    }
+
+    işlev sayıya(&kendi) -> S {
+        tanımla Değer::Yazı(y) = kendi değilse { döndür Tamam(kendi.çoğalt()) };
+        eşleştir sayı_oku(y) {
+            Okunan::Sayı(d) => Tamam(d),
+            Okunan::Taştı => Hata(TAŞMA.içine()),
+            Okunan::Değil => Hata(biçimle!("metin sayıya çevrilemiyor: '{}'", harf_tablosu::metne_çöz(y))),
+        }
+    }
+}
+
+sayım Okunan {
+    Sayı(Değer),
+    Taştı,
+    Değil,
+}
+
+/// `[+-]?` rakamlar, isteğe bağlı kesir ve üs. Baştaki ve sondaki boşluklar atılır.
+işlev sayı_oku(yazı: &[d8]) -> Okunan {
+    tanımla boşluk = |b: &d8| eşleşir_mi!(b, b' ' | 9..=13);
+    tanımla Var(baştaki) = yazı.yinele().konum(|b| !boşluk(b)) değilse { döndür Okunan::Değil };
+    tanımla bitim = yazı.yinele().rposition(|b| !boşluk(b)).aç_yoksa(baştaki);
+    tanımla y = &yazı[baştaki..=bitim];
+    tanımla rakamlar = |i: &değişken dboy| {
+        tanımla önce = *i;
+        sürece y.al(*i).is_some_and(d8::is_ascii_digit) {
+            *i += 1;
+        }
+        *i - önce
+    };
+    tanımla değişken i = dboy::kaynaktan(eşleşir_mi!(y[0], b'+' | b'-'));
+    tanımla değişken adet = rakamlar(&değişken i);
+    tanımla değişken tam_mı = doğru;
+    eğer y.al(i) == Var(&b'.') {
+        tam_mı = yanlış;
+        i += 1;
+        adet += rakamlar(&değişken i);
+    }
+    eğer adet == 0 {
+        döndür Okunan::Değil;
+    }
+    eğer eşleşir_mi!(y.al(i), Var(b'e' | b'E')) {
+        tam_mı = yanlış;
+        i += 1;
+        eğer eşleşir_mi!(y.al(i), Var(b'+' | b'-')) {
+            i += 1;
+        }
+        eğer rakamlar(&değişken i) == 0 {
+            döndür Okunan::Değil;
+        }
+    }
+    eğer i != y.uzunluk() {
+        döndür Okunan::Değil;
+    }
+    tanımla y = standart::metin::from_utf8(y).aç_mesajla("yalnız ASCII kaldı");
+    eğer tam_mı {
+        y.ayrıştır().map_or(Okunan::Taştı, |n| Okunan::Sayı(Değer::Tam(n)))
+    } değilse {
+        y.ayrıştır().map_or(Okunan::Değil, |n| Okunan::Sayı(Değer::Ondalık(n)))
+    }
+}
+
+açık işlev ondalık_yaz(n: k64) -> Metin {
+    eğer n.is_nan() {
+        döndür "nan".içine();
+    }
+    eğer n.is_infinite() {
+        döndür eğer n > 0.0 { "inf" } değilse { "-inf" }.içine();
+    }
+    eğer n == 0.0 {
+        döndür eğer n.is_sign_negative() { "-0.0" } değilse { "0.0" }.içine();
+    }
+    tanımla en_kısa = biçimle!("{n:e}");
+    // Aynı uzunlukta iki aday varsa Python gerçek değere yakın olanı, eşitlikte çift basamağı seçer.
+    tanımla basamak = en_kısa.böl('e').sonraki().map_or(1, |g| g.baytlar().süz(d8::is_ascii_digit).say());
+    tanımla yakın = biçimle!("{n:.*e}", basamak - 1);
+    tanımla bilimsel = eğer yakın.ayrıştır() == Tamam(n) { yakın } değilse { en_kısa };
+    tanımla (gövde, kuvvet) = bilimsel.bir_kez_böl('e').aç_mesajla("{:e} her zaman e yazar");
+    tanımla kuvvet: t32 = kuvvet.ayrıştır().aç_mesajla("üs tamsayıdır");
+    eğer !(-4..16).içerir(&kuvvet) {
+        döndür biçimle!("{gövde}e{}{:02}", eğer kuvvet < 0 { '-' } değilse { '+' }, kuvvet.mutlak());
+    }
+    tanımla eksi = eğer n < 0.0 { "-" } değilse { "" };
+    tanımla rakamlar: Metin = gövde.karakterler().süz(karakter::is_ascii_digit).biriktir();
+    eğer kuvvet < 0 {
+        döndür biçimle!("{eksi}0.{}{rakamlar}", "0".tekrarla((-kuvvet - 1) olarak dboy));
+    }
+    tanımla tam_kısım = kuvvet olarak dboy + 1;
+    eğer rakamlar.uzunluk() <= tam_kısım {
+        biçimle!("{eksi}{rakamlar:0<tam_kısım$}.0")
+    } değilse {
+        biçimle!("{eksi}{}.{}", &rakamlar[..tam_kısım], &rakamlar[tam_kısım..])
+    }
+}
+
+işlev çift(a: &Değer, b: &Değer) -> Sonuç<Çift, Metin> {
+    Tamam(eşleştir (a.sayıya()?, b.sayıya()?) {
+        (Değer::Tam(a), Değer::Tam(b)) => Çift::Tam(a, b),
+        (a, b) => Çift::Ondalık(ondalığa(&a), ondalığa(&b)),
+    })
+}
+
+işlev ondalığa(d: &Değer) -> k64 {
+    eşleştir d {
+        Değer::Tam(n) => *n olarak k64,
+        Değer::Ondalık(n) => *n,
+        Değer::Yazı(_) => ulaşılmaz!("sayıya() yazı döndürmez"),
+    }
+}
+
+işlev tam(n: Seçenek<t64>) -> S {
+    n.eşle(Değer::Tam).ok_or_else(|| TAŞMA.içine())
+}
+
+açık işlev artı(a: &Değer, b: &Değer) -> S {
+    eşleştir çift(a, b)? {
+        Çift::Tam(a, b) => tam(a.denetimli_topla(b)),
+        Çift::Ondalık(a, b) => Tamam(Değer::Ondalık(a + b)),
+    }
+}
+
+açık işlev eksi(a: &Değer, b: &Değer) -> S {
+    eşleştir çift(a, b)? {
+        Çift::Tam(a, b) => tam(a.denetimli_çıkar(b)),
+        Çift::Ondalık(a, b) => Tamam(Değer::Ondalık(a - b)),
+    }
+}
+
+açık işlev çarpı(a: &Değer, b: &Değer) -> S {
+    eşleştir çift(a, b)? {
+        Çift::Tam(a, b) => tam(a.denetimli_çarp(b)),
+        Çift::Ondalık(a, b) => Tamam(Değer::Ondalık(a * b)),
+    }
+}
+
+/// Python'un `/` işlemi: sonuç her zaman ondalıktır.
+açık işlev bölü(a: &Değer, b: &Değer) -> S {
+    tanımla (a, b) = eşleştir çift(a, b)? {
+        Çift::Tam(a, b) => (a olarak k64, b olarak k64),
+        Çift::Ondalık(a, b) => (a, b),
+    };
+    eğer b == 0.0 { Hata(SIFIR.içine()) } değilse { Tamam(Değer::Ondalık(a / b)) }
+}
+
+/// Python'un `//` ve `%` işlemleri: bölüm aşağı yuvarlanır, kalan bölenin işaretini alır.
+işlev tam_böl(a: &Değer, b: &Değer) -> Sonuç<(Değer, Değer), Metin> {
+    eşleştir çift(a, b)? {
+        Çift::Tam(_, 0) => Hata(SIFIR.içine()),
+        Çift::Tam(a, b) => {
+            // i64::MIN // -1 taşar ama kalanı 0'dır.
+            tanımla kalan = a.checked_rem(b).aç_yoksa(0);
+            tanımla iliştir = kalan != 0 && (kalan < 0) != (b < 0);
+            tanımla kalan = eğer iliştir { kalan + b } değilse { kalan };
+            tanımla bölüm = eşleştir a.denetimli_böl(b) {
+                Var(n) => Değer::Tam(n - iliştir olarak t64),
+                Yok => döndür Tamam((Değer::yazıdan(Vektör::yeni()), Değer::Tam(0))),
+            };
+            Tamam((bölüm, Değer::Tam(kalan)))
+        }
+        Çift::Ondalık(a, b) => {
+            eğer b == 0.0 {
+                döndür Hata(SIFIR.içine());
+            }
+            tanımla değişken kalan = a % b;
+            tanımla değişken bölüm = (a - kalan) / b;
+            eğer kalan != 0.0 {
+                eğer (b < 0.0) != (kalan < 0.0) {
+                    kalan += b;
+                    bölüm -= 1.0;
+                }
+            } değilse {
+                kalan = 0k64.copysign(b);
+            }
+            tanımla bölüm = eğer bölüm != 0.0 {
+                tanımla aşağı = bölüm.aşağı_yuvarla();
+                eğer bölüm - aşağı > 0.5 { aşağı + 1.0 } değilse { aşağı }
+            } değilse {
+                0k64.copysign(a / b)
+            };
+            Tamam((Değer::Ondalık(bölüm), Değer::Ondalık(kalan)))
+        }
+    }
+}
+
+açık işlev kalan(a: &Değer, b: &Değer) -> S {
+    tam_böl(a, b).eşle(|(_, k)| k)
+}
+
+açık işlev tam_bölü(a: &Değer, b: &Değer) -> S {
+    eşleştir tam_böl(a, b)?.0 {
+        Değer::Yazı(_) => Hata(TAŞMA.içine()),
+        bölüm => Tamam(bölüm),
+    }
+}
+
+/// İki metin metin olarak, diğerleri sayı olarak karşılaştırılır.
+/// Metin sırası Unicode sırasıdır (Python gibi), bayt sırası değil.
+işlev öncele(a: &Değer, b: &Değer) -> Sonuç<Seçenek<Sıralama>, Metin> {
+    eğer tanımla (Değer::Yazı(a), Değer::Yazı(b)) = (a, b) {
+        tanımla çöz = |b: &d8| harf_tablosu::çöz(*b);
+        döndür Tamam(Var(a.yinele().eşle(çöz).karşılaştır(b.yinele().eşle(çöz))));
+    }
+    Tamam(eşleştir çift(a, b)? {
+        Çift::Tam(a, b) => Var(a.karşılaştır(&b)),
+        Çift::Ondalık(a, b) => a.kısmi_karşılaştır(&b),
+    })
+}
+
+/// Sayıya benzemeyen bir metin hiçbir sayıya eşit değildir; bu bir hata sayılmaz.
+açık işlev eş(a: &Değer, b: &Değer) -> S {
+    Tamam(Değer::Tam(eşleşir_mi!(öncele(a, b), Tamam(Var(Sıralama::Denkse))) olarak t64))
+}
+
+açık işlev küçük(a: &Değer, b: &Değer) -> S {
+    Tamam(Değer::Tam((öncele(a, b)? == Var(Sıralama::Küçükse)) olarak t64))
+}
+
+açık işlev büyük(a: &Değer, b: &Değer) -> S {
+    Tamam(Değer::Tam((öncele(a, b)? == Var(Sıralama::Büyükse)) olarak t64))
+}
+
+açık işlev yapıştır(a: &Değer, b: &Değer) -> S {
+    tanımla değişken y = a.baytları().to_vec();
+    y.extend_from_slice(&b.baytları());
+    Tamam(Değer::yazıdan(y))
+}
+
+açık işlev boy(a: &Değer) -> S {
+    Tamam(Değer::Tam(a.baytları().uzunluk() olarak t64))
+}
+
+/// Python'un `int()` işlevi: metin yalnız tamsayı olabilir, ondalık sıfıra doğru kesilir.
+açık işlev tamsayı(a: &Değer) -> S {
+    eşleştir a.sayıya()? {
+        Değer::Ondalık(_) eğer eşleşir_mi!(a, Değer::Yazı(_)) => {
+            Hata(biçimle!("metin tamsayı değil: '{}'", harf_tablosu::metne_çöz(&a.baytları())))
+        }
+        // 2^63 tam olarak gösterilebilir; NaN bu aralığa girmez.
+        Değer::Ondalık(n) eğer (-9223372036854775808.0..9223372036854775808.0).içerir(&n) => {
+            Tamam(Değer::Tam(n olarak t64))
+        }
+        Değer::Ondalık(_) => Hata(TAŞMA.içine()),
+        d => Tamam(d),
+    }
+}
+
+#[yapılandırma(sına)]
+modül sınamalar {
+    kullan üst::*;
+
+    işlev y(s: &metin) -> Değer {
+        Değer::yazıdan(harf_tablosu::metni_kodla(s).aç())
+    }
+
+    #[sına]
+    işlev ondalıklar_python_gibi_yazılır() {
+        tanımla tablo = [
+            (3.14, "3.14"), (1.0, "1.0"), (0.1 + 0.2, "0.30000000000000004"), (1e16, "1e+16"),
+            (123456789012345680.0, "1.2345678901234568e+17"), (1e15, "1000000000000000.0"),
+            (0.0001, "0.0001"), (0.00001, "1e-05"), (-0.0, "-0.0"), (5e-324, "5e-324"),
+        ];
+        her (n, beklenen) içinde tablo {
+            eşit_doğrula!(ondalık_yaz(n), beklenen);
+        }
+    }
+
+    #[sına]
+    işlev bölme_python_gibi() {
+        tanımla t = Değer::Tam;
+        eşit_doğrula!(kalan(&t(-7), &t(3)), Tamam(t(2)));
+        eşit_doğrula!(kalan(&t(7), &t(-3)), Tamam(t(-2)));
+        eşit_doğrula!(tam_bölü(&t(-7), &t(3)), Tamam(t(-3)));
+        eşit_doğrula!(bölü(&t(7), &t(2)), Tamam(Değer::Ondalık(3.5)));
+        eşit_doğrula!(kalan(&t(t64::MIN), &t(-1)), Tamam(t(0)));
+        doğrula!(tam_bölü(&t(t64::MIN), &t(-1)).hata_mı());
+        doğrula!(bölü(&t(1), &t(0)).hata_mı());
+        doğrula!(artı(&t(t64::MAX), &t(1)).hata_mı());
+    }
+
+    #[sına]
+    işlev metinden_sayıya() {
+        eşit_doğrula!(artı(&y(" 12 "), &Değer::Tam(3)), Tamam(Değer::Tam(15)));
+        eşit_doğrula!(artı(&y("1.5"), &Değer::Tam(3)), Tamam(Değer::Ondalık(4.5)));
+        doğrula!(artı(&y("elma"), &Değer::Tam(3)).hata_mı());
+        doğrula!(tamsayı(&y("3.5")).hata_mı());
+        eşit_doğrula!(tamsayı(&Değer::Ondalık(-3.9)), Tamam(Değer::Tam(-3)));
+        eşit_doğrula!(eş(&y("5"), &Değer::Tam(5)), Tamam(Değer::Tam(1)));
+        eşit_doğrula!(eş(&y("elma"), &Değer::Tam(5)), Tamam(Değer::Tam(0)));
+        eşit_doğrula!(küçük(&y("ü"), &y("ğ")), Tamam(Değer::Tam(1)));
+    }
+}

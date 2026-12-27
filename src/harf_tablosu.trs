@@ -1,0 +1,77 @@
+//! Sabit 8 bitlik karakter tablosu: ISO-8859-9 (Latin-5).
+
+/// ISO-8859-9 baytının Unicode karşılığı. Latin-1'den yalnız altı harfte ayrılır.
+açık işlev çöz(bayt: d8) -> karakter {
+    eşleştir bayt {
+        0xD0 => 'Ğ',
+        0xDD => 'İ',
+        0xDE => 'Ş',
+        0xF0 => 'ğ',
+        0xFD => 'ı',
+        0xFE => 'ş',
+        b => b olarak karakter,
+    }
+}
+
+açık işlev kodla(k: karakter) -> Seçenek<d8> {
+    eşleştir k {
+        'Ğ' => Var(0xD0),
+        'İ' => Var(0xDD),
+        'Ş' => Var(0xDE),
+        'ğ' => Var(0xF0),
+        'ı' => Var(0xFD),
+        'ş' => Var(0xFE),
+        'Ð' | 'Ý' | 'Þ' | 'ð' | 'ý' | 'þ' => Yok,
+        k => d8::try_from(k olarak d32).ok(),
+    }
+}
+
+açık işlev metne_çöz(bayt_dizisi: &[d8]) -> Metin {
+    bayt_dizisi.yinele().eşle(|&b| çöz(b)).biriktir()
+}
+
+/// Tabloda olmayan ilk karakteri hata olarak verir.
+açık işlev metni_kodla(yazı_içi: &metin) -> Sonuç<Vektör<d8>, karakter> {
+    yazı_içi.karakterler().eşle(|k| kodla(k).yoksa_hata(k)).biriktir()
+}
+
+/// "Hi" -> "01001000.01101001"
+açık işlev bitlere(bayt_dizisi: &[d8]) -> Metin {
+    tanımla bölükler: Vektör<Metin> = bayt_dizisi.yinele().eşle(|b| biçimle!("{b:08b}")).biriktir();
+    bölükler.birleştir(".")
+}
+
+/// 12 -> "xx00110001x00110010xx"
+açık işlev satır_seçici(no: dboy) -> Metin {
+    tanımla rakamlar: Vektör<Metin> = no.metne().baytlar().eşle(|b| biçimle!("{b:08b}")).biriktir();
+    biçimle!("xx{}xx", rakamlar.birleştir("x"))
+}
+
+#[yapılandırma(sına)]
+modül sınamalar {
+    kullan üst::*;
+
+    #[sına]
+    işlev bütün_baytlar_gidip_gelir() {
+        her b içinde 0..=255d8 {
+            eşit_doğrula!(kodla(çöz(b)), Var(b));
+        }
+    }
+
+    #[sına]
+    işlev şartname_örnekleri() {
+        tanımla tablo = [
+            ('\t', "00001001"), ('\n', "00001010"), (' ', "00100000"), ('|', "01111100"),
+            ('Ç', "11000111"), ('ç', "11100111"), ('Ğ', "11010000"), ('ğ', "11110000"),
+            ('İ', "11011101"), ('ı', "11111101"), ('Ö', "11010110"), ('ö', "11110110"),
+            ('Ş', "11011110"), ('ş', "11111110"), ('Ü', "11011100"), ('ü', "11111100"),
+            ('Z', "01011010"), ('z', "01111010"), ('9', "00111001"),
+        ];
+        her (k, bit) içinde tablo {
+            eşit_doğrula!(biçimle!("{:08b}", kodla(k).aç()), bit, "{k}");
+        }
+        eşit_doğrula!(kodla('€'), Yok);
+        eşit_doğrula!(satır_seçici(12), "xx00110001x00110010xx");
+        eşit_doğrula!(satır_seçici(1234), "xx00110001x00110010x00110011x00110100xx");
+    }
+}

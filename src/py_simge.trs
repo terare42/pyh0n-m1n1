@@ -1,0 +1,411 @@
+//! Python kaynağını simgelere ayırır: girinti, metin kaçışları, f-string parçaları, sayılar.
+
+kullan sandık::sorun::Arıza;
+
+tür S<T> = Sonuç<T, Arıza>;
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+açık sayım FParça {
+    Düz(Metin),
+    /// `{...}` içindeki kaynak ve başladığı satır.
+    Kaynak(Metin, dboy),
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir, KısmiEşit)]
+açık sayım PySimge {
+    Ad(Metin),
+    Tam(t128),
+    Ondalık(k64),
+    Yazı(Metin),
+    FYazı(Vektör<FParça>),
+    Op(&'durağan metin),
+    YeniSatır,
+    Girinti,
+    Çıkıntı,
+    Bitti,
+}
+
+#[türet(HataAyıklama, Çoğaltılabilir)]
+açık yapı PyKonumlu {
+    açık simge: PySimge,
+    açık satır: dboy,
+    açık sütun: dboy,
+}
+
+/// Uzunlar önce: ilk uyan alınır.
+sabit İŞLEÇLER: &[&metin] = &[
+    "**=", "//=", ">>=", "<<=", "...", "**", "//", "==", "!=", "<=", ">=", "->", "+=", "-=", "*=", "/=",
+    "%=", "&=", "|=", "^=", "@=", ":=", "<<", ">>", "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[",
+    "]", "{", "}", ",", ":", ".", ";", "&", "|", "^", "~", "@",
+];
+
+açık işlev simgelere_ayır(kaynak: &metin) -> S<Vektör<PyKonumlu>> {
+    tanımla düzgün = kaynak.trim_start_matches('\u{feff}').değiştir("\r\n", "\n").değiştir('\r', "\n");
+    tanımla değişken o = PyOkur::kur(&düzgün, 1);
+    o.program()?;
+    Tamam(o.liste)
+}
+
+/// f-string içindeki tek ifade: girinti ve satır sonu önemsizdir.
+açık işlev parçayı_ayır(kaynak: &metin, satır: dboy) -> S<Vektör<PyKonumlu>> {
+    tanımla değişken o = PyOkur::kur(kaynak, satır);
+    o.ayraç = 1;
+    sürece o.simge_oku()? {}
+    o.koy(PySimge::Bitti);
+    Tamam(o.liste)
+}
+
+yapı PyOkur {
+    k: Vektör<karakter>,
+    i: dboy,
+    satır: dboy,
+    sütun: dboy,
+    /// Açık `(`, `[`, `{` sayısı; içeride satır sonu önemsizdir.
+    ayraç: dboy,
+    liste: Vektör<PyKonumlu>,
+    baş: (dboy, dboy),
+}
+
+uygula PyOkur {
+    işlev kur(kaynak: &metin, satır: dboy) -> Kendi {
+        PyOkur { k: kaynak.karakterler().biriktir(), i: 0, satır, sütun: 1, ayraç: 0, liste: Vektör::yeni(), baş: (satır, 1) }
+    }
+
+    işlev bak(&kendi) -> Seçenek<karakter> {
+        kendi.k.al(kendi.i).kopyalayarak()
+    }
+
+    işlev uzak(&kendi, n: dboy) -> Seçenek<karakter> {
+        kendi.k.al(kendi.i + n).kopyalayarak()
+    }
+
+    işlev ilerle(&değişken kendi) -> Seçenek<karakter> {
+        tanımla k = kendi.bak()?;
+        kendi.i += 1;
+        eğer k == '\n' {
+            kendi.satır += 1;
+            kendi.sütun = 1;
+        } değilse {
+            kendi.sütun += 1;
+        }
+        Var(k)
+    }
+
+    işlev koy(&değişken kendi, simge: PySimge) {
+        kendi.liste.ekle(PyKonumlu { simge, satır: kendi.baş.0, sütun: kendi.baş.1 });
+    }
+
+    işlev arıza<T>(&kendi, ileti: uygula HedefeDönüşür<Metin>) -> S<T> {
+        Hata(Arıza::konumlu(kendi.baş.0, kendi.baş.1, ileti))
+    }
+
+    işlev program(&değişken kendi) -> S<()> {
+        tanımla değişken girintiler = vektör![0dboy];
+        döngü {
+            // Satır başı: girintiyi ölç, boş ve yorum satırlarını atla.
+            tanımla değişken en = 0;
+            sürece tanımla Var(k @ (' ' | '\t' | '\x0c')) = kendi.bak() {
+                en = eşleştir k {
+                    ' ' => en + 1,
+                    '\t' => en / 8 * 8 + 8,
+                    _ => 0,
+                };
+                kendi.ilerle();
+            }
+            kendi.baş = (kendi.satır, kendi.sütun);
+            eşleştir kendi.bak() {
+                Yok => kır,
+                Var('\n') => {
+                    kendi.ilerle();
+                    devam;
+                }
+                Var('#') => {
+                    kendi.yorumu_atla();
+                    devam;
+                }
+                Var(_) => {}
+            }
+            eğer en > *girintiler.son().aç_yoksa(&0) {
+                girintiler.ekle(en);
+                kendi.koy(PySimge::Girinti);
+            }
+            sürece en < *girintiler.son().aç_yoksa(&0) {
+                girintiler.çıkar();
+                kendi.koy(PySimge::Çıkıntı);
+            }
+            eğer en != *girintiler.son().aç_yoksa(&0) {
+                döndür kendi.arıza("girinti hiçbir dış blokla uyuşmuyor");
+            }
+            sürece kendi.simge_oku()? {}
+            eğer kendi.ayraç > 0 {
+                döndür kendi.arıza("kapatılmamış ayraç");
+            }
+            kendi.koy(PySimge::YeniSatır);
+        }
+        her _ içinde 1..girintiler.uzunluk() {
+            kendi.koy(PySimge::Çıkıntı);
+        }
+        kendi.koy(PySimge::Bitti);
+        Tamam(())
+    }
+
+    işlev yorumu_atla(&değişken kendi) {
+        sürece kendi.bak().is_some_and(|k| k != '\n') {
+            kendi.ilerle();
+        }
+    }
+
+    /// Mantıksal satır (ya da kaynak) bitince `false`.
+    işlev simge_oku(&değişken kendi) -> S<mantıksal> {
+        döngü {
+            kendi.baş = (kendi.satır, kendi.sütun);
+            eşleştir kendi.bak() {
+                Yok => döndür Tamam(yanlış),
+                Var('\n') => {
+                    kendi.ilerle();
+                    eğer kendi.ayraç == 0 {
+                        döndür Tamam(yanlış);
+                    }
+                }
+                Var(' ' | '\t' | '\x0c') => {
+                    kendi.ilerle();
+                }
+                Var('\\') eğer kendi.uzak(1) == Var('\n') => {
+                    kendi.ilerle();
+                    kendi.ilerle();
+                }
+                Var('#') => kendi.yorumu_atla(),
+                Var(_) => kır,
+            }
+        }
+        tanımla Var(k) = kendi.bak() değilse { döndür Tamam(yanlış) };
+        eğer k.is_ascii_digit() || (k == '.' && kendi.uzak(1).is_some_and(|d| d.is_ascii_digit())) {
+            tanımla sayı = kendi.sayı()?;
+            kendi.koy(sayı);
+        } değilse eğer k == '"' || k == '\'' {
+            tanımla yazı = kendi.yazı("")?;
+            kendi.koy(yazı);
+        } değilse eğer k == '_' || k.harf_mi() {
+            tanımla değişken ad = Metin::yeni();
+            sürece tanımla Var(k) = kendi.bak().süz(|k| *k == '_' || k.harf_rakam_mı()) {
+                ad.ekle(k);
+                kendi.ilerle();
+            }
+            eğer eşleşir_mi!(kendi.bak(), Var('"' | '\'')) && ad.uzunluk() <= 2 {
+                tanımla yazı = kendi.yazı(&ad.to_ascii_lowercase())?;
+                kendi.koy(yazı);
+            } değilse {
+                kendi.koy(PySimge::Ad(ad));
+            }
+        } değilse {
+            tanımla uyan = İŞLEÇLER.yinele().bul(|op| op.karakterler().numarala().hepsi(|(n, h)| kendi.uzak(n) == Var(h)));
+            tanımla Var(op) = uyan değilse { döndür kendi.arıza(biçimle!("geçersiz karakter: `{k}`")) };
+            her _ içinde 0..op.uzunluk() {
+                kendi.ilerle();
+            }
+            eşleştir *op {
+                "(" | "[" | "{" => kendi.ayraç += 1,
+                ")" | "]" | "}" => {
+                    eğer kendi.ayraç == 0 {
+                        döndür kendi.arıza(biçimle!("açılmamış `{op}`"));
+                    }
+                    kendi.ayraç -= 1;
+                }
+                _ => {}
+            }
+            kendi.koy(PySimge::Op(op));
+        }
+        Tamam(doğru)
+    }
+
+    işlev sayı(&değişken kendi) -> S<PySimge> {
+        tanımla taban = eşleştir (kendi.bak(), kendi.uzak(1)) {
+            (Var('0'), Var('x' | 'X')) => 16,
+            (Var('0'), Var('o' | 'O')) => 8,
+            (Var('0'), Var('b' | 'B')) => 2,
+            _ => 10,
+        };
+        tanımla değişken yazı = Metin::yeni();
+        eğer taban != 10 {
+            kendi.ilerle();
+            kendi.ilerle();
+        }
+        tanımla değişken ondalıklı = yanlış;
+        sürece tanımla Var(k) = kendi.bak() {
+            tanımla önceki_e = eşleşir_mi!(yazı.karakterler().son(), Var('e' | 'E'));
+            tanımla uygun = eğer taban == 10 {
+                k.is_ascii_digit()
+                    || k == '_'
+                    || (k == '.' && !ondalıklı)
+                    || (eşleşir_mi!(k, 'e' | 'E') && !yazı.içerir(['e', 'E']))
+                    || (eşleşir_mi!(k, '+' | '-') && önceki_e)
+            } değilse {
+                k.is_digit(taban) || k == '_'
+            };
+            eğer !uygun {
+                kır;
+            }
+            ondalıklı |= taban == 10 && eşleşir_mi!(k, '.' | 'e' | 'E');
+            yazı.ekle(k);
+            kendi.ilerle();
+        }
+        // `_` yalnız iki rakamın arasında durabilir (`0x_ff` başı dışında).
+        tanımla değişken önceki = eğer taban == 10 { ' ' } değilse { '0' };
+        tanımla değişken kopuk_çizgi = yazı.ile_biter('_');
+        her k içinde yazı.karakterler() {
+            kopuk_çizgi |= k == '_' && !önceki.is_digit(taban) || önceki == '_' && !k.is_digit(taban);
+            önceki = k;
+        }
+        eğer kendi.bak().is_some_and(|k| k.harf_rakam_mı() || k == '_') || kopuk_çizgi {
+            döndür kendi.arıza("geçersiz sayı");
+        }
+        tanımla sade = yazı.değiştir('_', "");
+        tanımla sonuç = eğer ondalıklı {
+            sade.ayrıştır().ok().süz(|n: &k64| n.is_finite()).eşle(PySimge::Ondalık)
+        } değilse eğer taban == 10 && sade.uzunluk() > 1 && sade.ile_başlar('0') && sade.baytlar().herhangi(|b| b != b'0') {
+            döndür kendi.arıza("tamsayı 0 ile başlayamaz");
+        } değilse {
+            t128::from_str_radix(&sade, taban).ok().eşle(PySimge::Tam)
+        };
+        eşleştir sonuç {
+            Var(s) => Tamam(s),
+            Yok => kendi.arıza("geçersiz ya da çok büyük sayı"),
+        }
+    }
+
+    işlev yazı(&değişken kendi, önek: &metin) -> S<PySimge> {
+        tanımla (ham, biçimli) = eşleştir önek {
+            "" | "u" => (yanlış, yanlış),
+            "r" => (doğru, yanlış),
+            "f" => (yanlış, doğru),
+            "rf" | "fr" => (doğru, doğru),
+            _ => döndür kendi.arıza(biçimle!("`{önek}` önekli metin desteklenmiyor")),
+        };
+        tanımla tırnak = kendi.bak().aç_yoksa('"');
+        tanımla üçlü = kendi.uzak(1) == Var(tırnak) && kendi.uzak(2) == Var(tırnak);
+        her _ içinde 0..eğer üçlü { 3 } değilse { 1 } {
+            kendi.ilerle();
+        }
+        tanımla değişken bölükler = Vektör::yeni();
+        tanımla değişken düz = Metin::yeni();
+        döngü {
+            tanımla Var(k) = kendi.bak() değilse { döndür kendi.arıza("kapatılmamış metin") };
+            eğer k == '\n' && !üçlü {
+                döndür kendi.arıza("kapatılmamış metin");
+            }
+            eğer k == tırnak && (!üçlü || (kendi.uzak(1) == Var(tırnak) && kendi.uzak(2) == Var(tırnak))) {
+                her _ içinde 0..eğer üçlü { 3 } değilse { 1 } {
+                    kendi.ilerle();
+                }
+                kır;
+            }
+            eğer k == '\\' {
+                kendi.ilerle();
+                eğer biçimli && eşleşir_mi!(kendi.bak(), Var('{' | '}')) {
+                    // Ters bölü, ayracı kaçırmaz.
+                    düz.ekle('\\');
+                } değilse eğer ham {
+                    düz.ekle('\\');
+                    eğer tanımla Var(k) = kendi.ilerle() {
+                        düz.ekle(k);
+                    }
+                } değilse {
+                    kendi.kaçış(&değişken düz)?;
+                }
+            } değilse eğer biçimli && (k == '{' || k == '}') {
+                kendi.ilerle();
+                eğer kendi.bak() == Var(k) {
+                    kendi.ilerle();
+                    düz.ekle(k);
+                } değilse eğer k == '}' {
+                    döndür kendi.arıza("f-string içinde tek `}` olamaz");
+                } değilse {
+                    bölükler.ekle(FParça::Düz(standart::mem::al_ilk(&değişken düz)));
+                    tanımla satır = kendi.satır;
+                    bölükler.ekle(FParça::Kaynak(kendi.f_ifadesi()?, satır));
+                }
+            } değilse {
+                düz.ekle(k);
+                kendi.ilerle();
+            }
+        }
+        eğer biçimli {
+            bölükler.ekle(FParça::Düz(düz));
+            bölükler.yalnız_tut(|p| *p != FParça::Düz(Metin::yeni()));
+            Tamam(PySimge::FYazı(bölükler))
+        } değilse {
+            Tamam(PySimge::Yazı(düz))
+        }
+    }
+
+    /// `{` okundu; eşleşen `}` işaretine kadar olan kaynağı döndürür.
+    işlev f_ifadesi(&değişken kendi) -> S<Metin> {
+        tanımla değişken ifade = Metin::yeni();
+        tanımla değişken derinlik = 0;
+        tanımla değişken iç_tırnak = Yok;
+        sürece tanımla Var(k) = kendi.ilerle() {
+            eşleştir (iç_tırnak, k) {
+                (Var(t), _) eğer k == t => iç_tırnak = Yok,
+                (Var(_), _) => {}
+                (Yok, '"' | '\'') => iç_tırnak = Var(k),
+                (Yok, '(' | '[' | '{') => derinlik += 1,
+                (Yok, '}') eğer derinlik == 0 => döndür Tamam(ifade),
+                (Yok, ')' | ']' | '}') => derinlik -= 1,
+                _ => {}
+            }
+            ifade.ekle(k);
+        }
+        kendi.arıza("f-string içinde kapatılmamış `{`")
+    }
+
+    işlev kaçış(&değişken kendi, düz: &değişken Metin) -> S<()> {
+        tanımla Var(k) = kendi.ilerle() değilse { döndür kendi.arıza("kapatılmamış metin") };
+        tanımla hane = eşleştir k {
+            '\n' => döndür Tamam(()),
+            '\\' | '\'' | '"' => {
+                düz.ekle(k);
+                döndür Tamam(());
+            }
+            'n' => { düz.ekle('\n'); döndür Tamam(()) }
+            't' => { düz.ekle('\t'); döndür Tamam(()) }
+            'r' => { düz.ekle('\r'); döndür Tamam(()) }
+            'a' => { düz.ekle('\x07'); döndür Tamam(()) }
+            'b' => { düz.ekle('\x08'); döndür Tamam(()) }
+            'f' => { düz.ekle('\x0c'); döndür Tamam(()) }
+            'v' => { düz.ekle('\x0b'); döndür Tamam(()) }
+            '0'..='7' => {
+                tanımla değişken n = k.to_digit(8).aç_yoksa(0);
+                her _ içinde 0..2 {
+                    tanımla Var(d) = kendi.bak().sonra(|k| k.to_digit(8)) değilse { kır };
+                    n = n * 8 + d;
+                    kendi.ilerle();
+                }
+                düz.genişlet(karakter::from_u32(n));
+                döndür Tamam(());
+            }
+            'x' => 2,
+            'u' => 4,
+            'U' => 8,
+            'N' => döndür kendi.arıza("`\\N{...}` kaçışı desteklenmiyor"),
+            k => {
+                // Python tanımadığı kaçışı olduğu gibi bırakır.
+                düz.ekle('\\');
+                düz.ekle(k);
+                döndür Tamam(());
+            }
+        };
+        tanımla değişken n = 0d32;
+        her _ içinde 0..hane {
+            tanımla Var(d) = kendi.bak().sonra(|k| k.to_digit(16)) değilse {
+                döndür kendi.arıza(biçimle!("`\\{k}` kaçışı {hane} onaltılık hane ister"));
+            };
+            n = n.sararak_çarp(16).sararak_topla(d);
+            kendi.ilerle();
+        }
+        eşleştir karakter::from_u32(n) {
+            Var(k) => düz.ekle(k),
+            Yok => döndür kendi.arıza("geçersiz Unicode kaçışı"),
+        }
+        Tamam(())
+    }
+}

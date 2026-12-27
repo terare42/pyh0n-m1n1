@@ -1,0 +1,3 @@
+# pm1.exe, Visual C++ çalışma zamanı kurulu olmayan Windows'ta da açılsın.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

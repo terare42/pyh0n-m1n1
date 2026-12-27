@@ -1,0 +1,136 @@
+//! Program ağacını `.p01` kaynağına yazar.
+
+kullan sandık::harf_tablosu;
+kullan sandık::opkod::{Opkod, tanımı};
+kullan sandık::program::*;
+
+/// Aynı karakter en az bu kadar yinelenirse `adet x bitler` diye kısaltılır.
+sabit EN_AZ_YİNELEME: dboy = 4;
+
+/// `p.veri` sırası, 2'den başlayan satır numaralarıyla aynı olmalıdır.
+açık işlev p01_yaz(p: &Program) -> Metin {
+    tanımla değişken y = Yazar { p, çıktı: Metin::yeni() };
+    her (sıra, (slot, bayt_dizisi)) içinde p.veri.yinele().numarala() {
+        debug_assert_eq!(p.slotlar[*slot], sıra olarak d64 + 2);
+        y.çıktı.metin_ekle(&veri_satırı(bayt_dizisi));
+        y.çıktı.metin_ekle(" /\n");
+    }
+    y.çıktı.metin_ekle("{\n");
+    her f içinde &p.işlevler {
+        y.komut(1, Opkod::Func, &[y.slot(f.slot)]);
+        y.blok(2, &f.gövde);
+        y.komut(1, Opkod::End, &[]);
+    }
+    y.blok(1, &p.gövde);
+    y.çıktı.metin_ekle("}\n");
+    y.çıktı
+}
+
+işlev veri_satırı(bayt_dizisi: &[d8]) -> Metin {
+    eğer bayt_dizisi.boş_mu() {
+        döndür "0x1".içine();
+    }
+    tanımla bölükler: Vektör<Metin> = bayt_dizisi
+        .chunk_by(|a, b| a == b)
+        .eşle(|grup| eşleştir grup.uzunluk() {
+            n eğer n >= EN_AZ_YİNELEME => biçimle!("{n}x{:08b}", grup[0]),
+            _ => harf_tablosu::bitlere(grup),
+        })
+        .biriktir();
+    bölükler.birleştir(".")
+}
+
+yapı Yazar<'a> {
+    p: &'a Program,
+    çıktı: Metin,
+}
+
+uygula Yazar<'_> {
+    işlev slot(&kendi, slot: dboy) -> Metin {
+        harf_tablosu::satır_seçici(kendi.p.slotlar[slot] olarak dboy)
+    }
+
+    işlev hedef(&kendi, h: Hedef) -> Metin {
+        eşleştir h {
+            Hedef::Stdout => "1".içine(),
+            Hedef::Slot(s) => kendi.slot(s),
+        }
+    }
+
+    işlev işlenen(&kendi, i: &İşlenen) -> Metin {
+        eşleştir i {
+            İşlenen::Stdin => "0".içine(),
+            İşlenen::Tam(n) => biçimle!("*{n}*"),
+            İşlenen::Ondalık(n) => {
+                tanımla y = n.metne();
+                eğer y.içerir('.') { biçimle!("*{y}*") } değilse { biçimle!("*{y}.0*") }
+            }
+            İşlenen::Yazı(b) => harf_tablosu::bitlere(b),
+            İşlenen::Slot(s) => kendi.slot(*s),
+        }
+    }
+
+    işlev komut(&değişken kendi, girinti: dboy, kod: Opkod, verilenler: &[Metin]) {
+        kendi.çıktı.metin_ekle(&"  ".tekrarla(girinti));
+        kendi.çıktı.metin_ekle(&"x".tekrarla(tanımı(kod).adet));
+        her a içinde verilenler {
+            kendi.çıktı.ekle('.');
+            kendi.çıktı.metin_ekle(a);
+        }
+        kendi.çıktı.metin_ekle(" /\n");
+    }
+
+    işlev blok(&değişken kendi, g: dboy, deyimler: &[Deyim]) {
+        her d içinde deyimler {
+            eşleştir &d.eylem {
+                Eylem::Yazdır(i) => kendi.komut(g, Opkod::Print, &[kendi.işlenen(i)]),
+                Eylem::Oku(h) => kendi.komut(g, Opkod::Input, &[kendi.hedef(*h)]),
+                Eylem::Tekli(cins, h, i) => {
+                    tanımla kod = eşleştir (cins, i) {
+                        (TekliTür::Aktar, İşlenen::Slot(_)) eğer *h != Hedef::Stdout => Opkod::Load,
+                        (TekliTür::Aktar, _) => Opkod::Set,
+                        (TekliTür::Boy, _) => Opkod::Len,
+                        (TekliTür::Tamsayı, _) => Opkod::Int,
+                    };
+                    kendi.komut(g, kod, &[kendi.hedef(*h), kendi.işlenen(i)]);
+                }
+                Eylem::İkili(cins, h, a, b) => {
+                    tanımla kod = eşleştir cins {
+                        İkiliTür::Artı => Opkod::Toplanabilir,
+                        İkiliTür::Eksi => Opkod::Çıkarılabilir,
+                        İkiliTür::Çarpı => Opkod::Çarpılabilir,
+                        İkiliTür::Bölü => Opkod::Div,
+                        İkiliTür::Kalan => Opkod::Mod,
+                        İkiliTür::TamBölü => Opkod::IDiv,
+                        İkiliTür::Eş => Opkod::Eşit,
+                        İkiliTür::Küçük => Opkod::Lt,
+                        İkiliTür::Büyük => Opkod::Gt,
+                        İkiliTür::Yapıştır => Opkod::Cat,
+                    };
+                    kendi.komut(g, kod, &[kendi.hedef(*h), kendi.işlenen(a), kendi.işlenen(b)]);
+                }
+                Eylem::Eğer(i, doğruysa, yanlışsa) => {
+                    kendi.komut(g, Opkod::If, &[kendi.işlenen(i)]);
+                    kendi.blok(g + 1, doğruysa);
+                    eğer !yanlışsa.boş_mu() {
+                        kendi.komut(g, Opkod::Else, &[]);
+                        kendi.blok(g + 1, yanlışsa);
+                    }
+                    kendi.komut(g, Opkod::End, &[]);
+                }
+                Eylem::Sürece(i, gövde) => {
+                    kendi.komut(g, Opkod::While, &[kendi.işlenen(i)]);
+                    kendi.blok(g + 1, gövde);
+                    kendi.komut(g, Opkod::End, &[]);
+                }
+                Eylem::Çağır(s) => kendi.komut(g, Opkod::Call, &[kendi.slot(*s)]),
+                Eylem::Döndür(_, değer) => {
+                    tanımla argüman: Vektör<Metin> = değer.yinele().eşle(|i| kendi.işlenen(i)).biriktir();
+                    kendi.komut(g, Opkod::Return, &argüman);
+                }
+                // Çeviriciler bu eylemi üretmez; yine de anlamı koruyarak açılır.
+                Eylem::Tekrar(n, gövde) => (0..*n).her_biri(|_| kendi.blok(g, gövde)),
+            }
+        }
+    }
+}
