@@ -24,7 +24,11 @@
 
 **`pm1-cevirici.exe` (Çevirici):** Python'u Pyh0n m1n1'e, Pyh0n m1n1'i Python'a çevirir. Sol tarafa yazarken sonuç sağda belirir.
 
-İkisi de Windows 64 bit içindir ve kurulum istemez. Pencereler, Windows 11'de hazır gelen Microsoft Edge WebView2'yi kullanır. EXE derlemek ayrıca bir C derleyicisi ister.
+**`bit-and-the-bugs.exe` (Oyun):** "Bit & the Bugs", üç bölümlü İngilizce bir platform oyunu. Kuralları, bölümleri ve resimleri bir Pyh0n m1n1 programı olarak çalışır. Kaynağı ve kendi oyununu yapma anlatımı (İngilizce) [game/](game/README.md) klasöründedir.
+
+![Bit & the Bugs](game/screenshot.png)
+
+Üçü de Windows 64 bit içindir ve kurulum istemez. Pencereler, Windows 11'de hazır gelen Microsoft Edge WebView2'yi kullanır. EXE derlemek ayrıca bir C derleyicisi ister.
 
 ## Komut satırı
 
@@ -35,12 +39,13 @@ pm1 build  ornekler/merhaba.p01 -o merhaba.exe     bağımsız program üretir
 pm1 build  ornekler/merhaba.p01 --c -o merhaba.c   yalnız C kodunu yazar
 pm1 py2pm1 ornekler/asal.py -o asal.p01            Python'dan çevirir
 pm1 pm12py ornekler/fizzbuzz.p01 -o fizzbuzz.py    Python 3'e çevirir
+pm1 play   game/bit_and_the_bugs.p01             oyun penceresinde çalıştırır (Windows)
 ```
 
 `build` sırayla `gcc`, `clang`, `cc` ve Windows'ta Visual Studio C++ araçlarını arar.
 `PM1_CC` ortam değişkeni belirli bir derleyiciyi seçer.
 
-Programları TRust kaynağından derlemek (TRust ve Rust kurulu olmalı): `trust inşa --yayın`. Sınamalar: `trust sına`. Çıkan programlar: `hedef/cargo/release/` içindeki `pm1.exe` ve `pm1-cevirici.exe`. Linux ve macOS denenmedi; orada pencereler yoktur, yalnız komut satırı vardır.
+Programları TRust kaynağından derlemek (TRust ve Rust kurulu olmalı): `trust inşa --yayın`. Sınamalar: `trust sına`. Çıkan programlar: `hedef/cargo/release/` içindeki `pm1.exe`, `pm1-cevirici.exe` ve `bit-and-the-bugs.exe`. Linux ve macOS denenmedi; orada pencereler yoktur, yalnız komut satırı vardır.
 Windows'ta klasör yolu çok uzunsa bağlayıcı `1104` hatası verir; projeyi `C:\pm1` gibi kısa bir yola koy.
 
 Aynı programın Python, `run`, `build` ve çeviri yollarında aynı çıktıyı verdiğini denetlemek:
@@ -127,7 +132,8 @@ Python'dan bilinen farklar:
 | `py_simge.trs`, `py_agac.trs`, `py2pm1.trs`, `p01_yazici.trs` | Python → Pyh0n m1n1 |
 | `pm12py.trs` | Pyh0n m1n1 → Python |
 | `pencere.trs`, `istek.trs`, `arayuz/` | Stüdyo ve çevirici pencereleri |
-| `ana.trs`, `bin/pm1-cevirici.trs` | İki programın başlangıcı |
+| `oyun.trs`, `arayuz/oyun.*`, `../game/` | Oyun penceresi ve oyun |
+| `ana.trs`, `bin/` | Üç programın başlangıcı |
 | `testler.trs` | Şartname sınamaları |
 
 ## Lisans

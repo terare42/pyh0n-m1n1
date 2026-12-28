@@ -6,7 +6,7 @@ A programming language written with binary numbers and runs of the letter `x`. I
 
 > **This project is entirely experimental.** It was made out of curiosity and for learning. Do not use it for real work, with important data, or anywhere security matters. The language, the commands and the file format can change without notice; expect bugs, and no support is promised. It has only been tried on Windows 11.
 
-**Download:** Ready-made programs are on the [Releases](https://github.com/terare42/pyh0n-m1n1/releases) page. They are unsigned, so Windows may show a warning the first time you open them. The windows and the error messages are in Turkish for now.
+**Download:** Ready-made programs are on the [Releases](https://github.com/terare42/pyh0n-m1n1/releases) page. They are unsigned, so Windows may show a warning the first time you open them. The game is in English; the other windows and the error messages are in Turkish for now.
 
 **Teach it to an AI:** [AI_GUIDE.md](AI_GUIDE.md) explains the language to an AI model from scratch. Paste the file into a chat, then ask for the program you want.
 
@@ -24,7 +24,11 @@ A programming language written with binary numbers and runs of the letter `x`. I
 
 **`pm1-cevirici.exe` (Translator):** Translates Python to Pyh0n m1n1 and Pyh0n m1n1 to Python. The result appears on the right as you type on the left.
 
-Both are for 64-bit Windows and need no installation. The windows use Microsoft Edge WebView2, which comes with Windows 11. Building an EXE also needs a C compiler.
+**`bit-and-the-bugs.exe` (Game):** "Bit & the Bugs", a three-level platform game. All of its rules, levels and pictures run as a Pyh0n m1n1 program. Its source, and how to make your own game, are in [game/](game/README.md).
+
+![Bit & the Bugs](game/screenshot.png)
+
+All three are for 64-bit Windows and need no installation. The windows use Microsoft Edge WebView2, which comes with Windows 11. Building an EXE also needs a C compiler.
 
 ## Command line
 
@@ -35,12 +39,13 @@ pm1 build  ornekler/merhaba.p01 -o merhaba.exe     builds a standalone program
 pm1 build  ornekler/merhaba.p01 --c -o merhaba.c   writes only the C code
 pm1 py2pm1 ornekler/asal.py -o asal.p01            translates from Python
 pm1 pm12py ornekler/fizzbuzz.p01 -o fizzbuzz.py    translates to Python 3
+pm1 play   game/bit_and_the_bugs.p01             plays it in a game window (Windows)
 ```
 
 `build` looks for `gcc`, `clang`, `cc` and, on Windows, the Visual Studio C++ tools, in that order.
 The `PM1_CC` environment variable selects a specific compiler.
 
-To build the programs from the TRust source (TRust and Rust must be installed): `trust inşa --yayın`. Tests: `trust sına`. The results are `pm1.exe` and `pm1-cevirici.exe` in `hedef/cargo/release/`. Linux and macOS have not been tried; there are no windows there, only the command line.
+To build the programs from the TRust source (TRust and Rust must be installed): `trust inşa --yayın`. Tests: `trust sına`. The results are `pm1.exe`, `pm1-cevirici.exe` and `bit-and-the-bugs.exe` in `hedef/cargo/release/`. Linux and macOS have not been tried; there are no windows there, only the command line.
 On Windows, the linker fails with error `1104` if the folder path is too long; put the project in a short path such as `C:\pm1`.
 
 To check that a program gives the same output through Python, `run`, `build` and translation:
@@ -120,7 +125,8 @@ Known differences from Python:
 | `py_simge.trs`, `py_agac.trs`, `py2pm1.trs`, `p01_yazici.trs` | Python → Pyh0n m1n1 |
 | `pm12py.trs` | Pyh0n m1n1 → Python |
 | `pencere.trs`, `istek.trs`, `arayuz/` | Studio and translator windows |
-| `ana.trs`, `bin/pm1-cevirici.trs` | Entry points of the two programs |
+| `oyun.trs`, `arayuz/oyun.*`, `../game/` | Game window and the game |
+| `ana.trs`, `bin/` | Entry points of the three programs |
 | `testler.trs` | Specification tests |
 
 ## License

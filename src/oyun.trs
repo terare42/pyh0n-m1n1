@@ -1,0 +1,200 @@
+//! Oyun konsolu: bir Pyh0n m1n1 programını pencerede çalıştırır.
+//! Program INPUT ile tuşları okur, PRINT ile çizim komutu yazar; oyunun kendisi `.p01` dosyasındadır.
+//! Komutlar `game/README.md` içinde anlatılır.
+
+kullan sandık::program::Program;
+kullan sandık::{YIĞIN, yorumla};
+kullan standart::ödünç_al::YazıncaKopyala;
+kullan standart::gç::{kendi, BufRead, Okunabilir, Yazılabilir};
+kullan standart::path::YolTamponu;
+kullan standart::eşzaman::kanal_modülü::{Receiver, Sender, kanal};
+kullan standart::iş_parçacığı;
+kullan tao::dpi::LogicalSize;
+kullan tao::event::{Event, WindowEvent};
+kullan tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+kullan tao::platform::kayan_pencereler::IconExtWindows;
+kullan tao::window::{Fullscreen, Icon, Theme, WindowBuilder};
+kullan wry::http::Response;
+kullan wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+
+sabit SAYFA: &metin = metin_dahil_et!("arayuz/oyun.html");
+sabit SAYFA_JS: &metin = metin_dahil_et!("arayuz/oyun.js");
+sabit KORUMA: &metin = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; \
+                      base-uri 'none'; form-action 'none'";
+/// Tek karede yazılabilecek en büyük metin; sonsuz PRINT belleği doldurmasın.
+sabit EN_BÜYÜK_KARE: dboy = 4 << 20;
+
+sayım Haber {
+    Hazır,
+    TamEkran,
+    Kare(Metin),
+    Bitti(Seçenek<Metin>),
+}
+
+/// Programın girdisi: arayüzden gelen her ileti bir satırdır.
+yapı Tuşlar {
+    r#kanal: Receiver<Metin>,
+    satır: Vektör<d8>,
+    r#konum: dboy,
+}
+
+uygula Okunabilir için Tuşlar {
+    işlev read(&değişken kendi, hedef: &değişken [d8]) -> gç::Sonuç<dboy> {
+        tanımla n = kendi.fill_buf()?.read(hedef)?;
+        kendi.consume(n);
+        Tamam(n)
+    }
+}
+
+uygula BufRead için Tuşlar {
+    işlev fill_buf(&değişken kendi) -> gç::Sonuç<&[d8]> {
+        eğer kendi.r#konum == kendi.satır.uzunluk() {
+            // Pencere kapanınca kanal da kapanır; program girdinin bittiğini görür.
+            kendi.satır = kendi.r#kanal.teslim_al().eşle(|s| (s + "\n").into_bytes()).aç_yoksa_varsayılan();
+            kendi.r#konum = 0;
+        }
+        Tamam(&kendi.satır[kendi.r#konum..])
+    }
+
+    işlev consume(&değişken kendi, n: dboy) {
+        kendi.r#konum += n;
+    }
+}
+
+/// Programın çıktısı: yorumlayıcı INPUT'tan önce boşalttığı için her boşaltma bir karedir.
+yapı Ekran {
+    vekil: EventLoopProxy<Haber>,
+    kare: Vektör<d8>,
+}
+
+uygula Yazılabilir için Ekran {
+    işlev akışa_yaz(&değişken kendi, veri: &[d8]) -> gç::Sonuç<dboy> {
+        eğer kendi.kare.uzunluk() + veri.uzunluk() > EN_BÜYÜK_KARE {
+            döndür Hata(gç::HataÖzelliği::other("one frame is larger than 4 MiB"));
+        }
+        kendi.kare.extend_from_slice(veri);
+        Tamam(veri.uzunluk())
+    }
+
+    işlev boşalt(&değişken kendi) -> gç::Sonuç<()> {
+        tanımla metin_hali = Metin::from_utf8_lossy(&kendi.kare).into_owned();
+        kendi.kare.temizle();
+        kendi.vekil.send_event(Haber::Kare(metin_hali)).hatayı_eşle(|_| gç::ErrorKind::BrokenPipe.içine())
+    }
+}
+
+işlev sayfa_ver(yol: &metin) -> Response<YazıncaKopyala<'durağan, [d8]>> {
+    tanımla (tip, içerik) = eşleştir yol {
+        "/" => ("text/html; charset=utf-8", SAYFA),
+        "/oyun.js" => ("text/javascript; charset=utf-8", SAYFA_JS),
+        _ => ("text/plain; charset=utf-8", ""),
+    };
+    tanımla değişken yanıt = Response::yeni(YazıncaKopyala::Borrowed(içerik.bayt_olarak()));
+    eğer içerik.boş_mu() {
+        *yanıt.status_mut() = wry::http::StatusCode::NOT_FOUND;
+    }
+    tanımla başlıklar = yanıt.headers_mut();
+    her (ad, değer) içinde [("Content-Type", tip), ("Content-Security-Policy", KORUMA)] {
+        eğer tanımla Tamam(değer) = değer.ayrıştır() {
+            başlıklar.yerleştir(ad, değer);
+        }
+    }
+    yanıt
+}
+
+işlev başlat_program(program: Program, r#kanal: Receiver<Metin>, vekil: EventLoopProxy<Haber>) -> Sonuç<(), Metin> {
+    iş_parçacığı::Builder::yeni()
+        .stack_size(YIĞIN)
+        .başlat(taşı || {
+            tanımla ekran = Ekran { vekil: vekil.çoğalt(), kare: Vektör::yeni() };
+            tanımla tuşlar = Tuşlar { r#kanal, satır: Vektör::yeni(), r#konum: 0 };
+            tanımla sonuç = yorumla::çalıştır(&program, tuşlar, ekran);
+            tanımla _ = vekil.send_event(Haber::Bitti(sonuç.err().eşle(|a| a.göster("program"))));
+        })
+        .eşle(|_| ())
+        .hatayı_eşle(|e| biçimle!("the program could not be started: {e}"))
+}
+
+/// Programı pencerede oynatır. Pencere açılamazsa neden bir iletiyle de gösterilir.
+açık işlev oynat(program: Program, başlık: &metin) -> Sonuç<(), Metin> {
+    tanımla sonuç = pencerede_oynat(program, başlık);
+    eğer tanımla Hata(neden) = &sonuç {
+        rfd::MessageDialog::yeni()
+            .set_level(rfd::MessageLevel::HataÖzelliği)
+            .set_title(başlık)
+            .set_description(neden)
+            .show();
+    }
+    sonuç
+}
+
+işlev pencerede_oynat(program: Program, başlık: &metin) -> Sonuç<(), Metin> {
+    tanımla olaylar = EventLoopBuilder::<Haber>::with_user_event().build();
+    tanımla pencere = WindowBuilder::yeni()
+        .with_title(başlık)
+        .with_inner_size(LogicalSize::yeni(1248.0, 720.0))
+        .with_min_inner_size(LogicalSize::yeni(416.0, 240.0))
+        .with_theme(Var(Theme::Dark))
+        .with_background_color((12, 14, 28, 255))
+        .with_window_icon(Icon::from_resource(1, Yok).ok())
+        .build(&olaylar)
+        .hatayı_eşle(|e| biçimle!("The window could not be opened: {e}"))?;
+
+    tanımla vekil = olaylar.create_proxy();
+    tanımla ileten = olaylar.create_proxy();
+    tanımla (gönderen, alan): (Sender<Metin>, _) = kanal();
+    tanımla değişken bekleyen = Var((program, alan));
+    tanımla kök = standart::ortam::var_os("LOCALAPPDATA").map_or_else(standart::ortam::temp_dir, YolTamponu::kaynaktan);
+    tanımla değişken bağlam = WebContext::yeni(Var(kök.birleştir("Pyh0n m1n1").birleştir("oyun")));
+    tanımla görünüm = WebViewBuilder::new_with_web_context(&değişken bağlam)
+        .with_custom_protocol("pm1".içine(), |_, istek| sayfa_ver(istek.uri().path()))
+        .with_url("pm1://localhost/")
+        .with_background_color((12, 14, 28, 255))
+        .with_browser_accelerator_keys(yanlış)
+        .with_default_context_menus(yanlış)
+        .with_navigation_handler(|adres| {
+            adres.ile_başlar("pm1://localhost") || adres.ile_başlar("http://pm1.localhost")
+        })
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_ipc_handler(taşı |ileti| eşleştir ileti.body().metin_olarak() {
+            "ready" => bırak(ileten.send_event(Haber::Hazır)),
+            "fullscreen" => bırak(ileten.send_event(Haber::TamEkran)),
+            tuş => bırak(gönderen.gönder(tuş.sahiplen())),
+        })
+        .build(&pencere)
+        .hatayı_eşle(|e| {
+            biçimle!(
+                "The game view could not be opened: {e}\n\nMicrosoft Edge WebView2 Runtime is required \
+                 (it comes with Windows 11)."
+            )
+        })?;
+
+    olaylar.run(taşı |olay, _, akış| {
+        *akış = ControlFlow::Wait;
+        eşleştir olay {
+            Event::UserEvent(Haber::Hazır) => {
+                tanımla _ = görünüm.focus();
+                eğer tanımla Var((program, alan)) = bekleyen.al_ilk() {
+                    eğer tanımla Hata(neden) = başlat_program(program, alan, vekil.çoğalt()) {
+                        tanımla _ = görünüm.evaluate_script(&biçimle!("ended({})", serde_json::json!(neden)));
+                    }
+                }
+            }
+            Event::UserEvent(Haber::Kare(çizim)) => {
+                tanımla _ = görünüm.evaluate_script(&biçimle!("frame({})", serde_json::json!(çizim)));
+            }
+            Event::UserEvent(Haber::Bitti(neden)) => {
+                tanımla _ = görünüm.evaluate_script(&biçimle!("ended({})", serde_json::json!(neden)));
+            }
+            Event::UserEvent(Haber::TamEkran) => {
+                tanımla yeni_hal = pencere.fullscreen().yok_mu().then_some(Fullscreen::Borderless(Yok));
+                pencere.set_fullscreen(yeni_hal);
+            }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *akış = ControlFlow::Exit,
+            Event::WindowEvent { event: WindowEvent::Focused(doğru), .. } => {
+                tanımla _ = görünüm.focus();
+            }
+            _ => {}
+        }
+    })
+}

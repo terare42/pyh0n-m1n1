@@ -1,0 +1,26 @@
+//! Bit & the Bugs: Pyh0n m1n1 ile yazılmış platform oyunu. Kaynağı `game/` klasöründedir.
+#![cfg_attr(kayan_pencereler, windows_subsystem = "windows")]
+
+kullan standart::süreç::ÇıkışKodu;
+
+#[yapılandırma(kayan_pencereler)]
+işlev ana() -> ÇıkışKodu {
+    sabit OYUN: &metin = metin_dahil_et!("../../game/bit_and_the_bugs.p01");
+    tanımla açan = standart::iş_parçacığı::Builder::yeni()
+        .stack_size(pm1::YIĞIN)
+        .başlat(|| pm1::cozumle::çözümle(OYUN).hatayı_eşle(|e| e.göster("bit_and_the_bugs.p01")));
+    tanımla program = eşleştir açan.eşle(|i| i.birleştir()) {
+        Tamam(Tamam(Tamam(program))) => program,
+        _ => döndür ÇıkışKodu::FAILURE,
+    };
+    eşleştir pm1::oyun::oynat(program, "Bit & the Bugs") {
+        Tamam(()) => ÇıkışKodu::SUCCESS,
+        Hata(_) => ÇıkışKodu::FAILURE,
+    }
+}
+
+#[yapılandırma(not(kayan_pencereler))]
+işlev ana() -> ÇıkışKodu {
+    hata_yazdır!("error: the game window needs Windows; see game/README.md");
+    ÇıkışKodu::FAILURE
+}

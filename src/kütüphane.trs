@@ -8,6 +8,8 @@ açık modül insa;
 #[yapılandırma(kayan_pencereler)]
 modül istek;
 açık modül opkod;
+#[yapılandırma(kayan_pencereler)]
+açık modül oyun;
 modül p01_yazici;
 #[yapılandırma(kayan_pencereler)]
 açık modül pencere;

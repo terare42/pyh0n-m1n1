@@ -12,6 +12,7 @@ Kullanım:
   pm1                                 stüdyo penceresini açar (Windows)
   pm1 studyo [dosya]                  dosyayı stüdyoda açar
   pm1 run    program.p01              programı doğrudan çalıştırır
+  pm1 play   program.p01              oyun penceresinde çalıştırır (Windows)
   pm1 build  program.p01 [-o çıktı]   bağımsız çalıştırılabilir dosya üretir
   pm1 build  program.p01 --c [-o çıktı.c]   yalnız C kodunu yazar
   pm1 py2pm1 program.py  [-o çıktı.p01]     Python'dan çevirir
@@ -129,6 +130,34 @@ işlev stüdyo_isteği() -> Seçenek<Seçenek<YolTamponu>> {
     }
 }
 
+/// `pm1 play dosya`: pencere ana iş parçacığını istediği için öteki komutlardan ayrı yürür.
+işlev oyun_isteği() -> Seçenek<YolTamponu> {
+    tanımla verilenler: Vektör<_> = standart::ortam::args_os().atla(1).biriktir();
+    eşleştir verilenler.as_slice() {
+        [komut, dosya] eğer komut == "play" => Var(YolTamponu::kaynaktan(dosya)),
+        _ => Yok,
+    }
+}
+
+#[yapılandırma(kayan_pencereler)]
+işlev oyunu_aç(dosya: YolTamponu) -> Sonuç<(), Metin> {
+    tanımla kaynak = dosyayı_oku(&dosya)?;
+    tanımla ad = dosya.display().metne();
+    tanımla iş = standart::iş_parçacığı::Builder::yeni()
+        .stack_size(YIĞIN)
+        .başlat(taşı || cozumle::çözümle(&kaynak).hatayı_eşle(|e| e.göster(&ad)))
+        .hatayı_eşle(|e| e.metne())?;
+    tanımla program = iş.birleştir().hatayı_eşle(|_| "beklenmeyen iç hata".metne())??;
+    bildir(&program.uyarılar);
+    tanımla başlık = dosya.file_stem().eşle(|a| a.kayıplı_metne().into_owned()).aç_yoksa_varsayılan();
+    pm1::oyun::oynat(program, &başlık)
+}
+
+#[yapılandırma(not(kayan_pencereler))]
+işlev oyunu_aç(_: YolTamponu) -> Sonuç<(), Metin> {
+    Hata("play komutu yalnız Windows'ta çalışır".içine())
+}
+
 #[yapılandırma(kayan_pencereler)]
 işlev stüdyoyu_aç(dosya: Seçenek<YolTamponu>) -> Sonuç<(), Metin> {
     pm1::pencere::konsoldan_ayrıl(dosya.as_deref())?;
@@ -141,8 +170,9 @@ işlev stüdyoyu_aç(_: Seçenek<YolTamponu>) -> Sonuç<(), Metin> {
 }
 
 işlev ana() -> ÇıkışKodu {
-    eğer tanımla Var(dosya) = stüdyo_isteği() {
-        döndür eşleştir stüdyoyu_aç(dosya) {
+    tanımla pencere = stüdyo_isteği().eşle(stüdyoyu_aç).or_else(|| oyun_isteği().eşle(oyunu_aç));
+    eğer tanımla Var(sonuç) = pencere {
+        döndür eşleştir sonuç {
             Tamam(()) => ÇıkışKodu::SUCCESS,
             Hata(ileti) => {
                 hata_yazdır!("hata: {ileti}");
